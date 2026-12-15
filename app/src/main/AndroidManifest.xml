@@ -4,6 +4,9 @@
     <!-- Loopback only: the llama.cpp adapter talks to llama-server on 127.0.0.1. No other network use. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- The fallback carrier when the overlay is refused or the screen is locked. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <queries>
         <intent>
             <action android:name="android.speech.RecognitionService" />

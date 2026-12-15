@@ -22,6 +22,14 @@ public final class OverlayFallback {
         try {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
+            // Android 13 and up: without the runtime grant the notify call throws. The overlay is the
+            // primary path, so a missing permission costs the fallback, not the run.
+            if (android.os.Build.VERSION.SDK_INT >= 33
+                    && ctx.checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                android.util.Log.i("HunarFallback", "notification permission not granted, overlay only");
+                return;
+            }
             if (android.os.Build.VERSION.SDK_INT >= 26) {
                 NotificationChannel ch = new NotificationChannel(CHANNEL, "Hunar overlay", NotificationManager.IMPORTANCE_LOW);
                 ch.setShowBadge(false);

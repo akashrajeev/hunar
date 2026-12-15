@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jlleitschuh.gradle.ktlint")
 }
 
 android {
@@ -21,11 +22,16 @@ android {
     }
 
     signingConfigs {
+        // The local keystore is not committed, so CI and a fresh clone fall back to the
+        // default debug keystore. Both are debug builds; neither is a release key.
         getByName("debug") {
-            storeFile = file("../keystore/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            val local = rootProject.file("keystore/debug.keystore")
+            if (local.exists()) {
+                storeFile = local
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 
@@ -45,7 +51,11 @@ android {
         jniLibs { useLegacyPackaging = true }
     }
 
-    lint { abortOnError = false }
+    lint {
+        abortOnError = true
+        warningsAsErrors = false
+        checkDependencies = false
+    }
 }
 
 kotlin {

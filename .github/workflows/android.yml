@@ -1,0 +1,65 @@
+name: Android CI
+
+# Same shape as the VoiceBeam pipeline: setup-java, the Gradle setup action for caching,
+# a single build job, artifacts out. What is different is what it checks: this project has
+# no instrumented tests and no downloaded models, so there is no emulator job and no model
+# cache, and it has real static checks to run.
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # Caches ~/.gradle between runs, which is most of the wall clock on a cold runner.
+      - uses: gradle/actions/setup-gradle@v4
+
+      # llama-bro's AAR metadata requires compiling against API 37, so the platform and the
+      # matching build tools have to be present before Gradle configures the project.
+      - name: Install SDK platform 37 and build tools 37
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          "$SDKMANAGER" "platforms;android-37.0" "build-tools;37.0.0" > /dev/null
+
+      - name: Kotlin style (ktlint)
+        run: ./gradlew --no-daemon --console=plain ktlintCheck
+
+      - name: Android lint
+        run: ./gradlew --no-daemon --console=plain lintDebug
+
+      - name: JVM checks
+        run: ./gradlew --no-daemon --console=plain assembleDebug && bash tools/run-harness.sh
+
+      - name: Build debug APK
+        run: ./gradlew --no-daemon --console=plain assembleDebug
+
+      # A component named in the manifest but absent from the dex is a crash on launch, not a
+      # warning: this step exists because that shipped once.
+      - name: Verify every declared component exists
+        run: bash tools/verify-apk.sh app/build/outputs/apk/debug/app-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hunar-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

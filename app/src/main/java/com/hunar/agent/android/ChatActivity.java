@@ -12,11 +12,13 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import com.hunar.agent.core.EngineStatus;
 import com.hunar.agent.core.TraceEvent;
 
 import java.util.ArrayList;
@@ -38,6 +40,7 @@ public final class ChatActivity extends Activity implements Agent.Observer {
     private LinearLayout thread;
     private ScrollView scroll;
     private EditText input;
+    private TextView engineNote;
     private SpeechRecognizer speech;
     private TextView micState;
     private final Set<String> expanded = new HashSet<String>();
@@ -122,6 +125,9 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         });
         head.addView(runs);
         root.addView(head);
+        engineNote = Ui.sans(this, "", 11.5f, Tokens.GRAY);
+        engineNote.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 18), Ui.dp(this, 8));
+        root.addView(engineNote);
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
@@ -257,6 +263,13 @@ public final class ChatActivity extends Activity implements Agent.Observer {
     // ---------------- rendering ----------------
 
     private void render() {
+        if (engineNote != null) {
+            ModelStore ms = new ModelStore(this);
+            String state = EngineStatus.NOT_ATTACHED;
+            if (agent.engine.isLoaded()) state = EngineStatus.LOADED;
+            else if (ms.hasModel()) state = ms.verified() ? EngineStatus.VERIFIED : EngineStatus.ATTACHED;
+            engineNote.setText(EngineStatus.line(state, ""));
+        }
         thread.removeAllViews();
         fixField = null;
         String currentRun = null;
@@ -377,13 +390,12 @@ public final class ChatActivity extends Activity implements Agent.Observer {
 
     private View summaryLine(final String runId, TraceEvent s, boolean open) {
         LinearLayout card = Ui.column(this);
-        card.setBackground(Ui.bg(this, Tokens.WHITE, 0, 16));
-        card.setElevation(Ui.dp(this, 1.5f));
-        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 13), Ui.dp(this, 14), Ui.dp(this, 13));
+        card.setBackground(Ui.bg(this, Tokens.NAVY, 0, 20));
+        card.setElevation(Ui.dp(this, 3));
+        card.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 14));
 
         LinearLayout top = Ui.row(this);
-        // No ordinal: with only the newest run open, "Run 2" reads as a missing Run 1.
-        TextView n = Ui.sans(this, s.modelConsulted ? "Slow attempt" : "Replay", 15f, Tokens.NAVY);
+        TextView n = Ui.sans(this, s.modelConsulted ? "Slow attempt" : "Replay", 15f, Tokens.WHITE);
         n.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(n, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         top.addView(Ui.chip(this, s.modelConsulted ? "slow path \u00b7 model" : "replay \u00b7 no model",
@@ -391,31 +403,27 @@ public final class ChatActivity extends Activity implements Agent.Observer {
                 s.modelConsulted ? Tokens.SAND : Tokens.ICE, 0));
         card.addView(top);
 
-        card.addView(Ui.vspace(this, 8));
-        LinearLayout meta = Ui.row(this);
-        meta.addView(Ui.mono(this, s.modelConsulted ? s.promptChars + " chars to the model" : "0 tokens",
-                11.5f, Tokens.SLATE), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        meta.addView(Ui.mono(this, s.guardsFired + (s.guardsFired == 1 ? " guard" : " guards"),
-                11.5f, s.guardsFired > 0 ? Tokens.ORANGE_DARK : Tokens.GRAY));
-        card.addView(meta);
+        card.addView(Ui.vspace(this, 14));
+        LinearLayout nums = Ui.row(this);
+        nums.addView(bigNumber(s.modelConsulted ? String.valueOf(s.promptChars) : "0",
+                s.modelConsulted ? "chars to the model" : "tokens"), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        nums.addView(bigNumber(String.valueOf(s.guardsFired), s.guardsFired == 1 ? "guard" : "guards"),
+                Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(nums);
 
-        card.addView(Ui.vspace(this, 4));
+        card.addView(Ui.vspace(this, 12));
         LinearLayout foot = Ui.row(this);
         int rows = 0;
         try {
             rows = Integer.parseInt(s.detail);
         } catch (NumberFormatException ignored) {
-            // a run with no screen count says nothing rather than "0 rows"
+            // no screen count, say nothing rather than "0 rows"
         }
-        String rowText = rows == 1 ? "1 row" : rows + " rows";
-        foot.addView(Ui.mono(this, s.stepId + " steps  \u00b7  "
-                + String.format(java.util.Locale.US, "%.1fs", s.latencyMs / 1000.0)
-                + "  \u00b7  screen read " + rowText, 11.5f, Tokens.GRAY),
-                Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        foot.addView(Ui.sans(this, s.ok ? "passed" : "stopped", 12.5f,
-                s.ok ? Tokens.GREEN : Tokens.RED));
-        foot.addView(Ui.vspace(this, 6));
-        foot.addView(Ui.sans(this, open ? "\u2303" : "\u2304", 13f, Tokens.GRAY));
+        foot.addView(Ui.sans(this, s.stepId + " steps  \u00b7  screen read " + (rows == 1 ? "1 row" : rows + " rows"),
+                11.5f, Tokens.ICE), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        foot.addView(Ui.chip(this, s.ok ? "passed" : "stopped",
+                s.ok ? Tokens.GREEN : Tokens.RED,
+                s.ok ? Tokens.ICE : Tokens.DANGER_TINT, 0));
         card.addView(foot);
 
         card.setOnClickListener(new View.OnClickListener() {
@@ -426,9 +434,18 @@ public final class ChatActivity extends Activity implements Agent.Observer {
             }
         });
         LinearLayout.LayoutParams lp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, Ui.dp(this, 8), 0, Ui.dp(this, 2));
+        lp.setMargins(0, Ui.dp(this, 10), 0, Ui.dp(this, 4));
         card.setLayoutParams(lp);
         return card;
+    }
+
+    private View bigNumber(String value, String label) {
+        LinearLayout col = Ui.column(this);
+        TextView v = Ui.mono(this, value, 32f, Tokens.WHITE);
+        v.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(v);
+        col.addView(Ui.sans(this, label, 11.5f, Tokens.ICE));
+        return col;
     }
 
     private View badge(String text, boolean alarm) {
@@ -447,31 +464,48 @@ public final class ChatActivity extends Activity implements Agent.Observer {
     private View stepRow(TraceEvent e) {
         boolean guard = TraceEvent.GUARD.equals(e.kind);
         boolean failed = !e.ok;
-        LinearLayout card = Ui.row(this);
-        card.setBackground(Ui.bg(this, failed ? Tokens.DANGER_TINT : Tokens.WHITE, 0, 16));
-        card.setElevation(Ui.dp(this, failed ? 2f : 1.5f));
-        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
-        card.addView(badge(e.stepId, failed));
+
+        LinearLayout row = Ui.row(this);
+
+        FrameLayout gutter = new FrameLayout(this);
+        View rule = new View(this);
+        rule.setBackgroundColor(Tokens.HAIRLINE);
+        FrameLayout.LayoutParams ruleLp = new FrameLayout.LayoutParams(Ui.dp(this, 1.5f), ViewGroup.LayoutParams.MATCH_PARENT);
+        ruleLp.leftMargin = Ui.dp(this, 9);
+        gutter.addView(rule, ruleLp);
+        View dot = new View(this);
+        dot.setBackground(Ui.bg(this, guard ? Tokens.ORANGE : (failed ? Tokens.RED : Tokens.NAVY), 0, 5));
+        FrameLayout.LayoutParams dotLp = new FrameLayout.LayoutParams(Ui.dp(this, 10), Ui.dp(this, 10));
+        dotLp.leftMargin = Ui.dp(this, 5);
+        dotLp.topMargin = Ui.dp(this, 14);
+        gutter.addView(dot, dotLp);
+        row.addView(gutter, Ui.lp(Ui.dp(this, 22), ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout col = Ui.column(this);
-        col.setPadding(Ui.dp(this, 12), 0, 0, 0);
-        TextView action = Ui.sans(this, plainAction(e), 15f, Tokens.NAVY);
-        action.setTypeface(Typeface.DEFAULT_BOLD);
-        col.addView(action);
-        String sub = failed && e.detail != null && !e.detail.isEmpty() ? e.detail
-                : (guard ? "guard fired before this step" : e.target);
-        // The step text is the most interesting thing on the screen; at slide size GRAY washes out.
-        col.addView(Ui.sans(this, sub, 12.5f, Tokens.SLATE));
-        card.addView(col, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView res = Ui.sans(this, failed ? "stopped" : (guard ? "fired" : "ok"), 13f, failed ? Tokens.RED : Tokens.GREEN);
-        res.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(res);
-        LinearLayout.LayoutParams lp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, Ui.dp(this, 6), 0, 0);
-        card.setLayoutParams(lp);
-        return card;
+        col.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        if (guard) {
+            LinearLayout callout = Ui.column(this);
+            callout.setBackground(Ui.bg(this, Tokens.SAND, 0, 14));
+            callout.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+            TextView g = Ui.sans(this, "Guard fired", 13.5f, Tokens.ORANGE_DARK);
+            g.setTypeface(Typeface.DEFAULT_BOLD);
+            callout.addView(g);
+            callout.addView(Ui.vspace(this, 3));
+            callout.addView(Ui.sans(this, e.detail == null || e.detail.isEmpty()
+                    ? "guard fired before this step" : e.detail, 12.5f, Tokens.SLATE));
+            col.addView(callout);
+        } else {
+            TextView action = Ui.sans(this, plainAction(e), 15f, Tokens.NAVY);
+            action.setTypeface(Typeface.DEFAULT_BOLD);
+            col.addView(action);
+            col.addView(Ui.vspace(this, 2));
+            col.addView(Ui.sans(this, failed && e.detail != null && !e.detail.isEmpty() ? e.detail : e.target,
+                    12.5f, failed ? Tokens.RED : Tokens.SLATE));
+        }
+        row.addView(col, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
     }
 
-    /** Plain words for the receipt, never API names. */
     static String plainAction(TraceEvent e) {
         if (TraceEvent.GUARD.equals(e.kind)) return "Guard";
         if ("launch_app".equals(e.action)) return "Opened Keep";

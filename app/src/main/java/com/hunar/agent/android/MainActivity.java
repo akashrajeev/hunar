@@ -19,6 +19,7 @@ import com.hunar.agent.core.Metrics;
 import com.hunar.agent.core.RunRecord;
 import com.hunar.agent.core.SkillDoc;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -180,11 +181,25 @@ public final class MainActivity extends Activity implements Agent.Observer {
             if (agent.repo.current(id).isShipped()) shipped++;
             else learned++;
         }
-        content.addView(sectionHeader("Skill library", shipped + " shipped \u00b7 " + learned + " learned"));
-        content.addView(originNote(shipped, learned));
-        for (final String id : ids) {
-            content.addView(skillRow(id));
-            content.addView(Ui.hairline(this));
+        content.addView(statPair(shipped, learned));
+        content.addView(originNote());
+
+        Map<String, List<String>> byApp = new LinkedHashMap<String, List<String>>();
+        for (String id : ids) {
+            String app = agent.repo.current(id).appLabel();
+            List<String> group = byApp.get(app);
+            if (group == null) {
+                group = new ArrayList<String>();
+                byApp.put(app, group);
+            }
+            group.add(id);
+        }
+        for (Map.Entry<String, List<String>> g : byApp.entrySet()) {
+            content.addView(appGroupHeader(g.getKey(), g.getValue().size()));
+            for (String id : g.getValue()) {
+                content.addView(skillRow(id));
+                content.addView(Ui.hairline(this));
+            }
         }
         content.addView(sectionHeader("Run", "one job, all steps"));
         SkillDoc skill = agent.repo.current(agent.activeSkillId);
@@ -267,15 +282,40 @@ public final class MainActivity extends Activity implements Agent.Observer {
         return row;
     }
 
+    private View statPair(int shipped, int learned) {
+        LinearLayout row = Ui.row(this);
+        row.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 6));
+        row.addView(bigStat(String.valueOf(shipped), "shipped"), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(bigStat(String.valueOf(learned), "learned"), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
+    }
+
+    private View bigStat(String value, String label) {
+        LinearLayout col = Ui.column(this);
+        TextView v = Ui.mono(this, value, 32f, Tokens.NAVY);
+        v.setTypeface(Typeface.DEFAULT_BOLD);
+        col.addView(v);
+        col.addView(Ui.sans(this, label, 11.5f, Tokens.GRAY));
+        return col;
+    }
+
+    private View appGroupHeader(String app, int count) {
+        LinearLayout row = Ui.row(this);
+        row.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 4));
+        TextView name = Ui.sans(this, app, 12.5f, Tokens.NAVY);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(name, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        row.addView(Ui.mono(this, String.valueOf(count), 11f, Tokens.GRAY));
+        return row;
+    }
+
     /** Says plainly where the library came from, so nothing reads as learned that was not. */
-    private View originNote(int shipped, int learned) {
+    private View originNote() {
         LinearLayout box = Ui.column(this);
         box.setPadding(Ui.dp(this, 16), Ui.dp(this, 2), Ui.dp(this, 16), Ui.dp(this, 10));
         // The counts are in the header above; this line says what the difference means instead of
         // repeating them.
-        box.addView(Ui.sans(this, learned == 0
-                        ? "Shipped skills are written by hand. Nothing has been taught on this phone yet."
-                        : "Shipped skills are written by hand. The learned ones were compiled from a correction here.",
+        box.addView(Ui.sans(this, "Shipped skills are written by hand. A learned one is compiled from a correction.",
                 12f, Tokens.SLATE));
         box.addView(Ui.sans(this, "Both run through the same interpreter. A learned skill carries the failure that produced it.",
                 12f, Tokens.GRAY));

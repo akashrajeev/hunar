@@ -1,5 +1,7 @@
 # Hunar
 
+[![Android CI](https://github.com/akashrajeev/hunar/actions/workflows/android.yml/badge.svg)](https://github.com/akashrajeev/hunar/actions/workflows/android.yml)
+
 An on-device automation agent for Android that treats its first failure as input.
 
 You tell it a job. It tries. When something on screen is not what it expected, it stops rather than

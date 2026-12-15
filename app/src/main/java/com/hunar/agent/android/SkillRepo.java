@@ -62,49 +62,31 @@ public final class SkillRepo {
     }
 
     public void seedIfEmpty() {
-        if (ids().isEmpty()) {
-            SkillDoc d = new SkillDoc(DemoSeed.keepSkillV1());
-            write(currentFile(DemoSeed.KEEP_ID), d.toYaml());
-            write(versionFile(DemoSeed.KEEP_ID, 1), d.toYaml());
-            appendLedger(DemoSeed.KEEP_ID, Y.map(
+        if (!ids().isEmpty()) return;
+        // The hand-written library. Same format, same interpreter, tagged as shipped so the screen can
+        // tell it apart from anything the user taught it.
+        for (java.util.Map<String, Object> raw : com.hunar.agent.core.ShippedSkills.all()) {
+            SkillDoc d = new SkillDoc(raw);
+            write(currentFile(d.id()), d.toYaml());
+            write(versionFile(d.id(), 1), d.toYaml());
+            appendLedger(d.id(), Y.map(
                     "type", "seed",
-                    "skill_id", DemoSeed.KEEP_ID,
+                    "skill_id", d.id(),
                     "version", Integer.valueOf(1),
                     "sha256", d.sha256(),
-                    "why", "seeded from blueprint 3.3A (Keep example, no guards yet)"));
-            seedSettingsSkill();
-            writeIndex();
+                    "why", "shipped with the app, text selectors resolved at runtime"));
         }
-    }
-
-    /**
-     * A second app, and no invented resource ids: every selector is text, so ElementBinder resolves
-     * it on whatever build of Settings the phone actually ships.
-     */
-    private void seedSettingsSkill() {
-        java.util.Map<String, Object> root = Y.map(
-                "skill_id", "open_battery_saver",
+        // The blueprint's Keep skill, which carries slots, so the slot path has a live example.
+        SkillDoc keep = new SkillDoc(DemoSeed.keepSkillV1());
+        write(currentFile(DemoSeed.KEEP_ID), keep.toYaml());
+        write(versionFile(DemoSeed.KEEP_ID, 1), keep.toYaml());
+        appendLedger(DemoSeed.KEEP_ID, Y.map(
+                "type", "seed",
+                "skill_id", DemoSeed.KEEP_ID,
                 "version", Integer.valueOf(1),
-                "target_app", Y.map("package", "com.android.settings", "tested_version_code", Long.valueOf(0)),
-                "triggers", Y.map("voice_phrases", Y.list("open battery saver"), "notification_pkg", ""),
-                "slots", Y.map(),
-                "steps", Y.list(
-                        Y.map("id", "s1", "action", "launch_app", "package", "com.android.settings", "net", "none",
-                                "wait_for", Y.map("condition", "text_present", "value", "Battery", "timeout_ms", Integer.valueOf(6000))),
-                        Y.map("id", "s2", "action", "tap", "net", "none",
-                                "selector", Y.map("text", "Battery"),
-                                "wait_for", Y.map("condition", "text_present", "value", "Battery Saver", "timeout_ms", Integer.valueOf(5000))),
-                        Y.map("id", "s3", "action", "tap", "net", "none",
-                                "selector", Y.map("text", "Battery Saver"))),
-                "guards", Y.list(),
-                "completion_check", Y.list(Y.map("condition", "text_present", "value", "Battery Saver", "timeout_ms", Integer.valueOf(3000))),
-                "on_fail", Y.map("action", "halt_notify_and_rollback", "fallback_version", Integer.valueOf(0)));
-        SkillDoc d = new SkillDoc(root);
-        write(currentFile("open_battery_saver"), d.toYaml());
-        write(versionFile("open_battery_saver", 1), d.toYaml());
-        appendLedger("open_battery_saver", Y.map(
-                "type", "seed", "skill_id", "open_battery_saver", "version", Integer.valueOf(1),
-                "sha256", d.sha256(), "why", "second app, text selectors only, resolved at runtime"));
+                "sha256", keep.sha256(),
+                "why", "seeded from blueprint 3.3A (Keep example, slots, no guards yet)"));
+        writeIndex();
     }
 
     public String currentYaml(String id) { return read(currentFile(id)); }

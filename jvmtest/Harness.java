@@ -38,6 +38,7 @@ public final class Harness {
         testEngineStatus();
         testFit();
         testFastPathWithoutEngine();
+        testShippedSkills();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
@@ -623,6 +624,35 @@ public final class Harness {
         check("dock: tight screen reports the clamp", !tight.fits, tight.describe());
         eq("dock: tight screen picks the larger half", Integer.valueOf(OverlayDock.BOTTOM), Integer.valueOf(tight.side));
         check("dock: never returns a null side", low.side == OverlayDock.TOP || low.side == OverlayDock.BOTTOM, "");
+    }
+
+    /** The shipped library: same format as a learned skill, text selectors only, every step offline. */
+    static void testShippedSkills() {
+        List<Map<String, Object>> all = ShippedSkills.all();
+        check("shipped: at least twenty skills", all.size() >= 20, "count=" + all.size());
+        java.util.Set<String> ids = new java.util.HashSet<String>();
+        java.util.Set<String> apps = new java.util.HashSet<String>();
+        boolean allText = true, allOffline = true, allComplete = true, allShipped = true, roundTrips = true;
+        for (Map<String, Object> raw : all) {
+            SkillDoc d = new SkillDoc(raw);
+            ids.add(d.id());
+            apps.add(d.targetPkg());
+            if (!ShippedSkills.ORIGIN.equals(Y.str(raw, "origin", ""))) allShipped = false;
+            if (d.completion().isEmpty()) allComplete = false;
+            for (Map<String, Object> step : d.steps()) {
+                if (!"none".equals(Y.str(step, "net", ""))) allOffline = false;
+                Map<String, Object> sel = Y.map(step, "selector");
+                if (!sel.isEmpty() && !sel.containsKey("text")) allText = false;
+            }
+            if (!new SkillDoc(SkillYaml.load(d.toYaml())).id().equals(d.id())) roundTrips = false;
+        }
+        check("shipped: every id is unique", ids.size() == all.size(), "ids=" + ids.size());
+        check("shipped: across real apps", apps.size() >= 8, "apps=" + apps.size());
+        check("shipped: every step is offline", allOffline, "");
+        check("shipped: every selector is text", allText, "no resource ids invented");
+        check("shipped: every skill has a completion check", allComplete, "");
+        check("shipped: every skill is tagged shipped", allShipped, "");
+        check("shipped: all round-trip through YAML", roundTrips, "");
     }
 
     static String diffText(List<Diff.Line> d) {

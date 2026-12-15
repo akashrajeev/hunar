@@ -1,7 +1,7 @@
 # Hunar - the full build plan
 
-This is what we are building, in full, and the order it lands in. It is written against the v2
-blueprint (Part 3, technical architecture) and against the code as it exists in this repository. Where
+This is what we are building, in full, and the order it lands in. It is written against the design notes
+for this build and against the code as it exists in this repository. Where
 the two disagree, the code section says so.
 
 ---
@@ -9,7 +9,8 @@ the two disagree, the code section says so.
 ## 1. The product in one line
 
 An Android agent that is allowed to fail once, learns from the one correction you give it, and then
-replays the job locally with no model, no tokens and no network.
+replays the job locally with no model and no tokens. A step that fetches still uses the network;
+nothing is uploaded.
 
 ## 2. The core loop
 

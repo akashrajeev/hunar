@@ -6,7 +6,8 @@ An on-device automation agent for Android that treats its first failure as input
 
 You tell it a job. It tries. When something on screen is not what it expected, it stops rather than
 guessing, asks you once, and compiles your answer into a guard inside a plain-text skill file. From
-then on the job replays with no model loaded, no tokens spent and no network.
+then on the job replays with no model loaded and no tokens spent. Steps that fetch still use the
+network; nothing is uploaded.
 
 Built for the iQOO Builders Cup, Productivity track. Zero root, Android 12+, public APIs only.
 
@@ -27,7 +28,7 @@ and that the correction a person gives once is the most valuable data in the sys
 ```
 app/src/main/java/com/hunar/agent/core/      pure logic, no Android imports, JVM-tested
 app/src/main/java/com/hunar/agent/android/   Android layer: service, overlay, screens, storage, engine
-jvmtest/Harness.java                         122 checks over the core, runs on a desktop JVM
+jvmtest/Harness.java                         130 checks over the core, runs on a desktop JVM
 tools/build.sh                               the build (Gradle)
 tools/verify-apk.sh                          fails if any component named in the manifest is absent from the dex
 tools/sdk-setup.sh                           SDK packages the build needs
@@ -35,7 +36,7 @@ mockups/                                     the screen directions explored befo
 PLAN.md                                      what is being built in full, and in what order
 ```
 
-63 source files, about 8,000 lines.
+64 source files, about 8,400 lines.
 
 ## 3. The core loop
 
@@ -62,8 +63,7 @@ compiler cannot read the correction. It never drives a run step by step.
 **Screen perception.** `HunarAccessibilityService` reads `getRootInActiveWindow()` plus every window
 from `getWindows()`, including the IME window, so the keyboard's rectangle is known. `UiTreePruner`
 drops unlabelled containers, keeps rows that can be addressed, and marks rows under the keyboard as
-`[OCCLUDED_BY_IME]`. The pruned tree is the compact numbered format from the blueprint (3.3C), not a
-screenshot.
+`[OCCLUDED_BY_IME]`. The pruned tree is the compact numbered format the design notes call 3.3C, not a screenshot.
 
 **Runner.** `Interpreter` executes steps with per-step pre-conditions, post-conditions and timeouts.
 It waits on accessibility events, never on fixed sleeps. Bounded to 12 steps.
@@ -157,7 +157,7 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 
 ## 8. What does not work yet, stated plainly
 
-- **No device has run this.** Not one run on hardware. Everything above is code plus 122 JVM checks
+- **No device has run this.** Not one run on hardware. Everything above is code plus 130 JVM checks
   over the pure logic. The Android layer, the JNI load, the NPU path and the vision encoder have
   never executed.
 - **llama-bro has never loaded a model here.** The adapter compiles against the real API and the
@@ -166,8 +166,9 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 - **LiteRT-LM is a slot.** There is no off-the-shelf `.litertlm` build of Qwen 3.5 4B; converting one
   is its own project.
 - **The loopback adapter needs you** to run `llama-server` yourself.
-- **Only two skills ship**, and the Settings one uses text selectors only. Cross-app chaining,
-  notification triggers into a skill run and a benchmark suite are not built.
+- **25 skills ship as definitions**, 24 in the shipped library plus the seeded Keep demo. None has
+  run on a device; the only executions are the harness traces over the Keep skill. Cross-app
+  chaining, notification triggers into a skill run and a benchmark suite are not built.
 - **The second app is unverified.** Its selectors are text ("Battery", "Battery Saver"), resolved at
   runtime, so they should survive a different Settings build - but that has not been tried.
 

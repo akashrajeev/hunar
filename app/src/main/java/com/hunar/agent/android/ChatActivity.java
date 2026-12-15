@@ -382,7 +382,8 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         card.setPadding(Ui.dp(this, 14), Ui.dp(this, 13), Ui.dp(this, 14), Ui.dp(this, 13));
 
         LinearLayout top = Ui.row(this);
-        TextView n = Ui.sans(this, "Run " + runOrdinal(runId), 15f, Tokens.NAVY);
+        // No ordinal: with only the newest run open, "Run 2" reads as a missing Run 1.
+        TextView n = Ui.sans(this, s.modelConsulted ? "Slow attempt" : "Replay", 15f, Tokens.NAVY);
         n.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(n, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         top.addView(Ui.chip(this, s.modelConsulted ? "slow path \u00b7 model" : "replay \u00b7 no model",
@@ -400,9 +401,16 @@ public final class ChatActivity extends Activity implements Agent.Observer {
 
         card.addView(Ui.vspace(this, 4));
         LinearLayout foot = Ui.row(this);
+        int rows = 0;
+        try {
+            rows = Integer.parseInt(s.detail);
+        } catch (NumberFormatException ignored) {
+            // a run with no screen count says nothing rather than "0 rows"
+        }
+        String rowText = rows == 1 ? "1 row" : rows + " rows";
         foot.addView(Ui.mono(this, s.stepId + " steps  \u00b7  "
                 + String.format(java.util.Locale.US, "%.1fs", s.latencyMs / 1000.0)
-                + "  \u00b7  screen read " + s.detail + " rows", 11.5f, Tokens.GRAY),
+                + "  \u00b7  screen read " + rowText, 11.5f, Tokens.GRAY),
                 Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         foot.addView(Ui.sans(this, s.ok ? "passed" : "stopped", 12.5f,
                 s.ok ? Tokens.GREEN : Tokens.RED));
@@ -451,7 +459,8 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         col.addView(action);
         String sub = failed && e.detail != null && !e.detail.isEmpty() ? e.detail
                 : (guard ? "guard fired before this step" : e.target);
-        col.addView(Ui.sans(this, sub, 12.5f, Tokens.GRAY));
+        // The step text is the most interesting thing on the screen; at slide size GRAY washes out.
+        col.addView(Ui.sans(this, sub, 12.5f, Tokens.SLATE));
         card.addView(col, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView res = Ui.sans(this, failed ? "stopped" : (guard ? "fired" : "ok"), 13f, failed ? Tokens.RED : Tokens.GREEN);
         res.setTypeface(Typeface.DEFAULT_BOLD);

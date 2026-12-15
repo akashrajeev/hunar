@@ -271,9 +271,11 @@ public final class MainActivity extends Activity implements Agent.Observer {
     private View originNote(int shipped, int learned) {
         LinearLayout box = Ui.column(this);
         box.setPadding(Ui.dp(this, 16), Ui.dp(this, 2), Ui.dp(this, 16), Ui.dp(this, 10));
-        box.addView(Ui.sans(this,
-                shipped + " written by hand and shipped with the app. " + learned
-                        + (learned == 1 ? " learned from a correction on this phone." : " learned from corrections on this phone."),
+        // The counts are in the header above; this line says what the difference means instead of
+        // repeating them.
+        box.addView(Ui.sans(this, learned == 0
+                        ? "Shipped skills are written by hand. Nothing has been taught on this phone yet."
+                        : "Shipped skills are written by hand. The learned ones were compiled from a correction here.",
                 12f, Tokens.SLATE));
         box.addView(Ui.sans(this, "Both run through the same interpreter. A learned skill carries the failure that produced it.",
                 12f, Tokens.GRAY));

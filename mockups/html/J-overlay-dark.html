@@ -1,0 +1,71 @@
+<!doctype html><html><head><meta charset='utf-8'><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'DejaVu Sans',sans-serif;background:#0E1A24;color:#E8EEF4;-webkit-font-smoothing:antialiased}
+.wrap{width:412px;padding:0 0 18px 0}
+.label{font-size:9px;letter-spacing:1.3px;text-transform:uppercase;color:#93A4B4;font-weight:700}
+.mono{font-family:'DejaVu Sans Mono',monospace}
+.hair{height:1px;background:#24384A}
+.row{display:flex;align-items:center}.grow{flex:1}
+.navy{color:#EEF5FA}.orange{color:#F5823C}.gray{color:#93A4B4}.green{color:#4FBF92}.red{color:#E87364}
+.sysbar{height:26px;display:flex;align-items:center;justify-content:space-between;padding:0 14px;font:10px 'DejaVu Sans Mono',monospace;color:#93A4B4}
+.bubble{background:#22303B;color:#E8EEF4;border-radius:6px;padding:8px 11px;max-width:78%;font-size:13px;margin:8px 0 8px auto}
+.trace{border-left:2px solid #24384A;padding:2px 0 2px 10px;margin:6px 0}
+.trow{display:flex;align-items:center;padding:6px 0;font:12px 'DejaVu Sans Mono',monospace;border-bottom:1px solid #1B2C3A}
+.trow:last-child{border-bottom:0}
+.trow.hot{background:#22303B;margin:0 -6px;padding:7px 6px;border-left:2px solid #F5823C}
+.step{width:30px;flex:none;color:#93A4B4}
+.act{font-weight:700;color:#EEF5FA}
+.sel{color:#93A4B4;margin-left:6px}
+.res{margin-left:auto;font-weight:700}.ok{color:#4FBF92}.stop{color:#E87364}
+.foot{font:12.5px 'DejaVu Sans Mono',monospace;color:#EEF5FA;background:#14212C;padding:7px 9px;margin:8px 0 0 0;border-radius:4px}
+.card{background:#162836;border:1px solid #24384A;border-radius:8px;padding:12px;margin:8px 0}
+.btn{height:48px;display:flex;align-items:center;justify-content:center;font-size:12px;letter-spacing:1px;text-transform:uppercase;font-weight:700;border-radius:6px}
+.primary{background:#F5823C;color:#12181E}
+.ghost{background:transparent;color:#EEF5FA;border:1px solid #24384A}
+.code{background:#101F2B;border:1px solid #24384A;border-radius:4px;font:10px/15px 'DejaVu Sans Mono',monospace;padding:7px 0;color:#E8EEF4}
+.code .ln{color:#93A4B4;display:inline-block;width:22px;text-align:right;padding-right:7px}
+.code .k{color:#EEF5FA}.code .s{color:#4FBF92}
+.field{height:44px;border:1px solid #24384A;border-radius:4px;display:flex;align-items:center;padding:0 10px;font:12.5px 'DejaVu Sans Mono',monospace;color:#E8EEF4;background:#162836}
+.bar{border-top:1px solid #24384A;padding:8px 10px;display:flex;align-items:center;gap:8px;background:#0E1A24}
+.icon{width:38px;height:38px;border:1px solid #24384A;border-radius:19px;display:flex;align-items:center;justify-content:center;font:13px 'DejaVu Sans Mono',monospace;color:#EEF5FA}
+.send{width:38px;height:38px;border-radius:19px;background:#F5823C;color:#12181E;display:flex;align-items:center;justify-content:center;font:14px 'DejaVu Sans Mono',monospace}
+.pill{height:48px;border-radius:24px;background:#16283A;color:#EEF5FA;display:inline-flex;align-items:center;gap:8px;padding:0 18px 0 14px;font:11.5px 'DejaVu Sans Mono',monospace;border:1px solid #2C4457}
+.dot{width:7px;height:7px;border-radius:50%;background:#F5823C}
+.strip{position:relative;z-index:3;height:34px;background:#16283A;color:#EEF5FA;display:flex;align-items:center;padding:0 14px;font:12px 'DejaVu Sans Mono',monospace}
+.scrim{position:absolute;inset:0;background:rgba(4,9,14,0.55)}
+.frame{position:relative;width:412px;overflow:hidden;border-bottom:1px solid #24384A}
+.keep{position:absolute;inset:0;background:#121417}
+.keeptxt{position:absolute;left:14px;top:36px;font:12.5px 'DejaVu Sans Mono',monospace;color:#D6D9DD}
+.keepkb{position:absolute;left:0;right:0;bottom:0;height:120px;background:#1B1E22}
+.flabel{padding:8px 14px 6px;display:flex;align-items:center;gap:8px;position:absolute;top:0;left:0;right:0;z-index:4;background:inherit}
+</style></head><body><div class='wrap'><div style='padding:14px 14px 6px'><div class='label'>Overlay - four states, one object</div><div class='mono gray' style='font-size:9.5px;margin-top:3px'>TYPE_ACCESSIBILITY_OVERLAY - never focusable except during text entry - 140 ms fade and 8dp rise between states</div></div><div class='frame' style='height:292px'><div class='keep'><div class='keeptxt'>Take a note...</div></div>
+      <div class='flabel'><span class='label'>Idle</span><span class='mono gray' style='font-size:9px'>48dp, draggable, edge snap</span></div>
+      <div style='position:absolute;right:12px;bottom:26px'><div class='pill'><span class='dot'></span>Hunar - idle</div></div>
+      <div class='mono gray' style='position:absolute;left:14px;bottom:16px;font-size:9.5px'>tap opens the thread - drag snaps to the nearer edge</div></div><div class='frame' style='height:292px'><div class='keep'><div class='keeptxt'>Order 4471 packed</div></div>
+      <div class='flabel'><span class='label'>Running</span><span class='mono gray' style='font-size:9px'>thin strip, not touchable</span></div>
+      <div class='strip' style='margin-top:30px'>s2 tap id=new_note_button &nbsp;&middot;&nbsp; 2 of 4</div>
+      <div class='keepkb'></div>
+      <div class='mono gray' style='position:absolute;left:14px;bottom:16px;font-size:9.5px'>the pill has become the strip - one object, one position</div></div><div class='frame' style='height:350px'><div class='keep'><div class='keeptxt'>Order 4471 packed</div></div><div class='keepkb'></div>
+      <div class='flabel'><span class='label'>Paused</span><span class='mono gray' style='font-size:9px'>card docked to the free half, scrim behind</span></div>
+      <div class='scrim' style='top:60px'></div>
+      <div style='position:absolute;left:12px;right:12px;top:74px;background:#162836;border:1px solid #24384A;border-radius:8px;padding:12px'>
+        <div class='row'><div class='grow label' style='color:#F5823C'>Paused - guide it once</div><div class='mono gray' style='font-size:9px'>IME_OCCLUSION</div></div>
+        <div style='font-size:14.5px;font-weight:700;color:#EEF5FA;margin-top:4px'>soft keyboard covers the note field</div>
+        <div class='mono gray' style='font-size:10px;margin-top:4px'>field y=1480-1620, IME top y=1420</div>
+        <div style='height:9px'></div>
+        <div class='btn primary'>Speak the fix</div>
+        <div style='height:7px'></div>
+        <div class='field'>or type it here</div>
+      </div></div><div class='frame' style='height:420px'><div class='keep'><div class='keeptxt'>Order 4471 packed</div></div>
+      <div class='flabel'><span class='label'>Staged</span><span class='mono gray' style='font-size:9px'>same object, next state</span></div>
+      <div class='scrim' style='top:60px'></div>
+      <div style='position:absolute;left:12px;right:12px;top:74px;background:#162836;border:1px solid #24384A;border-radius:8px;padding:12px'>
+        <div class='row'><div class='grow label' style='color:#F5823C'>Staged guard - v1 to v2</div><div class='mono gray' style='font-size:9px'>0 MB LLM</div></div>
+        <div style='font-size:12.5px;color:#E8EEF4;margin:5px 0 8px'>hiding the keyboard before typing into the note field</div>
+        <div class='code'><div><span class='ln'>1</span><span class='k'>guards:</span></div>
+          <div><span class='ln'>2</span>&nbsp;&nbsp;<span class='k'>- attached_to:</span> s4</div>
+          <div><span class='ln'>3</span>&nbsp;&nbsp;&nbsp;&nbsp;<span class='k'>when:</span> { condition: <span class='s'>ime_covers_target</span> }</div>
+          <div><span class='ln'>4</span>&nbsp;&nbsp;&nbsp;&nbsp;<span class='k'>do:</span> [ hide_keyboard, retry_step ]</div></div>
+        <div style='height:9px'></div>
+        <div class='btn primary'>Approve guard</div><div style='height:6px'></div><div class='btn ghost'>Cancel</div>
+      </div></div></div></body></html>

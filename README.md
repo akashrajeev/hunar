@@ -1,0 +1,208 @@
+# Hunar
+
+An on-device automation agent for Android that treats its first failure as input.
+
+You tell it a job. It tries. When something on screen is not what it expected, it stops rather than
+guessing, asks you once, and compiles your answer into a guard inside a plain-text skill file. From
+then on the job replays with no model loaded, no tokens spent and no network.
+
+Built for the iQOO Builders Cup, Productivity track. Zero root, Android 12+, public APIs only.
+
+---
+
+## 1. The problem, in one paragraph
+
+Repetitive phone work across several apps - copying an order number into a sheet, filing a status
+update, filling the same form twice a day - is where assistive tech and automation both fail today.
+Cloud agents need a connection and hand your screen to someone else's server. On-device scripting
+tools are precise but brittle, and they break silently the first time an app moves a button. A person
+with a tremor pays for that in mis-taps; anyone else pays for it in time. Hunar's bet is that the
+*first* run is allowed to be slow and smart, and every run after it should be fast, local and dumb -
+and that the correction a person gives once is the most valuable data in the system.
+
+## 2. What is in this repository
+
+```
+app/src/main/java/com/hunar/agent/core/      pure logic, no Android imports, JVM-tested
+app/src/main/java/com/hunar/agent/android/   Android layer: service, overlay, screens, storage, engine
+jvmtest/Harness.java                         122 checks over the core, runs on a desktop JVM
+tools/build.sh                               the build (Gradle)
+tools/verify-apk.sh                          fails if any component named in the manifest is absent from the dex
+tools/sdk-setup.sh                           SDK packages the build needs
+mockups/                                     the screen directions explored before the build
+PLAN.md                                      what is being built in full, and in what order
+```
+
+63 source files, about 8,000 lines.
+
+## 3. The core loop
+
+1. **Attempt.** The deterministic interpreter runs the skill: a list of steps, each with a selector,
+   an action, and a pre/post condition. Selectors resolve id first, then text, then content
+   description, then role. Nothing is hardcoded to one app's resource ids.
+2. **Stop honestly.** If a wait times out, two elements match, or the completion check fails, the run
+   stops with a typed failure (`keyboard_occluded`, `modal_blocking`, `ambiguous_match`,
+   `element_missing`, ...) and a sentence a person can read. No raw exception ever reaches the screen.
+3. **One correction.** You say or type the fix ("hide the keyboard, dismiss the popup, then type").
+4. **Compile.** Either a deterministic rule compiler reads those words, or a bounded model call
+   returns a JSON guard patch. Both go through the same validator; a patch that does not validate is
+   rejected, not applied.
+5. **Approve.** The staged patch is shown as YAML with a one-tap approval. Nothing is written until
+   you approve. On approval the skill becomes `v<N+1>` and a SHA-256 line is appended to the ledger.
+6. **Replay.** The next run takes the same path as before, hits the recorded condition, fires the
+   guard, and passes. No model is loaded at any point in this path.
+
+The slow path (the model) only ever proposes a *guard*, bounded to 5 actions, and only when the rule
+compiler cannot read the correction. It never drives a run step by step.
+
+## 4. Architecture as built
+
+**Screen perception.** `HunarAccessibilityService` reads `getRootInActiveWindow()` plus every window
+from `getWindows()`, including the IME window, so the keyboard's rectangle is known. `UiTreePruner`
+drops unlabelled containers, keeps rows that can be addressed, and marks rows under the keyboard as
+`[OCCLUDED_BY_IME]`. The pruned tree is the compact numbered format from the blueprint (3.3C), not a
+screenshot.
+
+**Runner.** `Interpreter` executes steps with per-step pre-conditions, post-conditions and timeouts.
+It waits on accessibility events, never on fixed sleeps. Bounded to 12 steps.
+
+**Safety gate.** `SafetyGate` blocks any step whose action or label reads as send, pay, order, submit,
+delete, share or checkout until a blocking confirm is answered. Declining stops the run and writes it
+to the ledger.
+
+**Skill storage.** `SkillRepo` keeps versioned YAML on disk: `current.yaml`, `vN.yaml` snapshots,
+`pending.yaml` for a staged patch, `index.json` for level-0 headers, and `skill_ledger.jsonl` with a
+SHA-256 per commit. A patch is validated by `PatchValidator` before it can be staged and again before
+it is committed.
+
+**Memory.** Two bounded files, `USER.txt` and `DEVICE.txt`, hold frozen facts (the user's preferences,
+the phone's package versions). They are read into prompts; they are never rewritten by the model.
+Run history is a SQLite table with an FTS5 index and a LIKE fallback for builds without FTS5.
+
+**Overlay.** `OverlayController` draws four states on `TYPE_ACCESSIBILITY_OVERLAY` with
+`FLAG_NOT_FOCUSABLE` and `FLAG_NOT_TOUCH_MODAL`; focus is granted only while a text field is in use. A
+draggable 48dp pill docks to the edge and remembers where it was. The correction card docks to the
+half of the screen the target field is not in, so it never covers what it is asking about.
+
+**Engine.** `InferenceEngine` is the only seam between the runner and a model. Four adapters:
+`LlamaBroEngine` (llama-bro 2.4.0-alpha, llama.cpp b13151, real code, linked into the APK),
+`LlamaCppHttpEngine` (speaks to a `llama-server` you run yourself), `LiteRtLmEngineSlot` (slot, throws
+with the reason), `StubEngine` (no model, the planner always stops). Weights are loaded only for the
+slow path and closed in a `finally` the moment a guard is compiled.
+
+**Model screen.** Attach a `.gguf` through the system picker (copied into app-private storage) or
+download one once (resumable, SHA-256 checked). Size, architecture and quant are read from the file
+header, never the filename. Backend (NPU / GPU / CPU), context size and threads are choices, with a
+fit estimate against real free memory and a warning when a K-quant would fall back to the CPU on the
+NPU. One status line, always one of: not attached, attached but unverified, verified, loaded, failed
+with a plain reason.
+
+## 5. Build
+
+```
+export ANDROID_HOME=/path/to/android-sdk     # platform 37.0 and build-tools 37.0.0
+export JAVA_HOME=/path/to/jdk17
+tools/build.sh                                # -> app/build/outputs/apk/debug/app-debug.apk
+tools/verify-apk.sh                           # every manifest component exists in the dex
+```
+
+Gradle is the build: llama-bro is a Maven dependency and cannot be linked by a bare javac pass.
+
+| Component | Version |
+| --- | --- |
+| llama-bro | 2.4.0-alpha (`io.github.whyisitworking:llamabro-bom`) |
+| llama.cpp inside it | b13151 |
+| Android Gradle Plugin | 8.13.2 |
+| Kotlin | 2.3.21 |
+| Gradle | 8.13 |
+| compileSdk | 37.0 (`compileSdkMinor = 0`) |
+| minSdk / targetSdk | 31 / 34 |
+| ABI | arm64-v8a |
+
+llama-bro's AAR metadata requires compiling against API 37 or newer, which is why compileSdk is 37.
+`tools/sdk-setup.sh` fetches those SDK packages, since the command-line tools in a plain image are too
+old to list them.
+
+The JVM harness needs no Android SDK:
+
+```
+javac -d /tmp/jvmout -cp $(find ~/.gradle -name 'snakeyaml-2.2.jar' | head -1) \
+  $(find app/src/main/java/com/hunar/agent/core -name '*.java') jvmtest/Harness.java
+java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
+```
+
+## 6. Install and first run
+
+1. Install `hunar-debug.apk`. It is a debug build, so Android warns about an unknown source.
+2. Open Hunar. Settings, Accessibility, turn Hunar on. Without it the agent cannot see the screen.
+3. Tap **Model** in the header. Attach a GGUF (Qwen3.5-4B Q4_0 or Q4_1 for the NPU path; a K-quant
+   runs on CPU). Attach the `mmproj` file too if you want vision. Press **Verify the model**.
+4. Back in the thread, run a skill. Two are seeded: a note-taking skill from the blueprint example,
+   and one that opens Settings and Battery Saver.
+
+## 7. What works today
+
+- Accessibility screen read with IME bounds, dialog windows merged.
+- Pruner with occlusion marking and the numbered prompt format.
+- Deterministic runner: steps, guards, waits, completion checks, ambiguity stop.
+- Guard compile two ways (deterministic rules, validated model patch), one-tap approval, versioned
+  YAML, append-only ledger with hashes.
+- Safety gate on send / pay / delete class actions.
+- Overlay with four states, docking, drag, keyguard suspend.
+- Run log with FTS5, metrics screen, thread trace.
+- Model screen: attach, download with resume and checksum, header parse, fit estimate, status line.
+- llama-bro adapter compiled and linked, with real image tokens when an `mmproj` is attached.
+
+## 8. What does not work yet, stated plainly
+
+- **No device has run this.** Not one run on hardware. Everything above is code plus 122 JVM checks
+  over the pure logic. The Android layer, the JNI load, the NPU path and the vision encoder have
+  never executed.
+- **llama-bro has never loaded a model here.** The adapter compiles against the real API and the
+  native libraries are in the APK, but `loadModel` and `chat` have not run. If the native backend
+  fails on a device, that is the next bug.
+- **LiteRT-LM is a slot.** There is no off-the-shelf `.litertlm` build of Qwen 3.5 4B; converting one
+  is its own project.
+- **The loopback adapter needs you** to run `llama-server` yourself.
+- **Only two skills ship**, and the Settings one uses text selectors only. Cross-app chaining,
+  notification triggers into a skill run and a benchmark suite are not built.
+- **The second app is unverified.** Its selectors are text ("Battery", "Battery Saver"), resolved at
+  runtime, so they should survive a different Settings build - but that has not been tried.
+
+A note on this build: the first installable APKs declared their components as `.ChatActivity` and
+`.HunarApp` in the manifest, which Android resolves against the manifest package (`com.hunar.agent`)
+rather than the Java package (`com.hunar.agent.android`). The app could not instantiate its own
+Application class, so it crashed on launch before drawing anything. Fixed in this build, and
+`tools/verify-apk.sh` now fails the build if any manifest component is missing from the dex.
+
+## 9. The model, and what it costs
+
+- Qwen 3.5 4B is a hybrid qwen35 model: it needs llama.cpp **b12292 or newer**. llama-bro 2.4.0-alpha
+  ships **b13151**, which clears it. That is why the runtime is llama-bro and not a hand-rolled JNI
+  binding to an older build.
+- Quant choice is a hardware choice on this chip family: Q4_0, Q4_1, Q8_0 and MXFP4 have native
+  Hexagon kernels; Q4_K_M and the other K-quants fall back to the CPU. The model screen says so.
+- The engine is a singleton, loaded on demand for the slow path and closed the moment a guard is
+  compiled. The fast path holds no weights at all: 0 MB of model, 0 tokens, 0 network calls.
+- Token ceiling is 2,048 for a slow-path completion. The KV cache is the reason for the ceiling: it
+  has to coexist with whatever app is in the foreground.
+
+## 10. Known limits
+
+- Accessibility Service API only: Hunar can drive what exposes itself to accessibility. Canvas-drawn
+  or custom-rendered controls can be invisible to it, and then the run stops rather than guesses.
+- One device, one user, one language of correction (English) today.
+- "Never again" means "never again for the failure that was recorded, on this app version". A new
+  popup, a new layout or an app update is a new failure, and `Staleness` warns when the target app's
+  versionCode has moved since the skill was tested.
+- Google Play's accessibility-services policy (effective 28 January 2026) shapes what can ship: the
+  deterministic, user-approved replay path is the part that fits it.
+
+## 11. Design decisions worth knowing
+
+- One accent colour (burnt orange) for the primary action and the guard moment; everything else navy
+  and a neutral ramp. Dark theme derives from a single token table, never inverted.
+- Rows, not cards. 20dp cards, 18dp bubbles, 16dp buttons, fully rounded pills.
+- Copy is conversational everywhere, including failures and empty states. "I stopped at the note
+  field. The keyboard is covering it, so I did not tap through it."
+- No fixed sleeps anywhere in the runner or the overlay. Waits are event-driven with timeouts.

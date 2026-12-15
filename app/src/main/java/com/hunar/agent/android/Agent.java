@@ -1,0 +1,615 @@
+package com.hunar.agent.android;
+
+import android.content.Context;
+import android.content.pm.PackageInfo;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import com.hunar.agent.core.FailureRecord;
+import com.hunar.agent.core.GuardPatch;
+import com.hunar.agent.core.HeuristicCompiler;
+import com.hunar.agent.core.Interpreter;
+import com.hunar.agent.core.Json;
+import com.hunar.agent.core.Metrics;
+import com.hunar.agent.core.PatchValidator;
+import com.hunar.agent.core.PruneResult;
+import com.hunar.agent.core.RunRecord;
+import com.hunar.agent.core.SkillDoc;
+import com.hunar.agent.core.SkillYaml;
+import com.hunar.agent.core.SlowPathAgent;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * Orchestrates one job end to end: deterministic run, stop on a snag, compile one guard,
+ * ask for one tap, unload the model, then replay with zero LLM.
+ */
+public final class Agent {
+    private static final String TAG = "HunarAgent";
+    private static Agent instance;
+
+    public interface Observer {
+        void onAgentState();
+    }
+
+    public final SkillRepo repo;
+    public final RunLogDb log;
+    public final EngineManager engine;
+
+    private final Context ctx;
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+    private final CopyOnWriteArrayList<Observer> observers = new CopyOnWriteArrayList<Observer>();
+    private final Handler main = new Handler(Looper.getMainLooper());
+
+    public volatile String status = "idle";
+    public volatile String statusDetail = "";
+    public volatile String lastBanner = "";
+    public volatile String lastTrace = "";
+    public volatile String engineNote = "";
+    public volatile FailureRecord lastFailure;
+    public volatile String stagedPreview = "";
+    public volatile String stagedWhy = "";
+    public volatile int stagedVersion;
+    public volatile String activeSkillId = "";
+    public final java.util.List<com.hunar.agent.core.TraceEvent> thread =
+            new java.util.concurrent.CopyOnWriteArrayList<com.hunar.agent.core.TraceEvent>();
+    public volatile String lastImagePath = "";
+    public final com.hunar.agent.core.VisionEngine vision = new com.hunar.agent.core.VisionSlot();
+    public volatile int lastRepeatPass;
+    public volatile int lastRepeatTotal;
+
+    private Agent(Context c) {
+        ctx = c.getApplicationContext();
+        repo = new SkillRepo(ctx);
+        log = new RunLogDb(ctx);
+        engine = new EngineManager(ctx);
+        repo.seedIfEmpty();
+        List<String> ids = repo.ids();
+        activeSkillId = ids.isEmpty() ? "" : ids.get(0);
+    }
+
+    public static synchronized Agent get(Context c) {
+        if (instance == null) instance = new Agent(c);
+        return instance;
+    }
+
+    public void addObserver(Observer o) {
+        if (!observers.contains(o)) observers.add(o);
+    }
+
+    public void removeObserver(Observer o) {
+        observers.remove(o);
+    }
+
+    public void notifyObservers() {
+        main.post(new Runnable() {
+            public void run() {
+                for (Observer o : observers) o.onAgentState();
+            }
+        });
+    }
+
+    public Metrics metrics() {
+        List<Map<String, Object>> ledger = new ArrayList<Map<String, Object>>();
+        for (String id : repo.ids()) ledger.addAll(repo.ledger(id));
+        return Metrics.compute(log.all(500), ledger);
+    }
+
+    /** One user turn in the thread, and the entry point the chat bar calls. */
+    public void submit(final String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        com.hunar.agent.core.TraceEvent turn = new com.hunar.agent.core.TraceEvent();
+        turn.kind = "user";
+        turn.detail = text.trim();
+        thread.add(turn);
+        notifyObservers();
+        if ("paused".equals(status) || "staged".equals(status)) {
+            compileFix(text.trim());
+        } else {
+            Map<String, String> slots = defaultSlots(activeSkillId);
+            if (slots.containsKey("body")) slots.put("body", text.trim());
+            runSkill(activeSkillId, slots);
+        }
+    }
+
+    /** An attached image is a turn. Reading it needs a vision model, so the slot answers honestly. */
+    public void attachImage(final android.net.Uri uri) {
+        io.execute(new Runnable() {
+            public void run() {
+                try {
+                    java.io.InputStream in = ctx.getContentResolver().openInputStream(uri);
+                    java.io.File dir = new java.io.File(ctx.getFilesDir(), "images");
+                    dir.mkdirs();
+                    java.io.File out = new java.io.File(dir, "turn-" + System.currentTimeMillis() + ".jpg");
+                    java.io.FileOutputStream fos = new java.io.FileOutputStream(out);
+                    byte[] buf = new byte[8192];
+                    int n;
+                    while ((n = in.read(buf)) > 0) fos.write(buf, 0, n);
+                    fos.close();
+                    in.close();
+                    lastImagePath = out.getAbsolutePath();
+                    com.hunar.agent.core.TraceEvent t = new com.hunar.agent.core.TraceEvent();
+                    t.kind = "image";
+                    t.detail = lastImagePath;
+                    t.result = "attached";
+                    thread.add(t);
+                    ModelStore ms = new ModelStore(ctx);
+                    if (EngineManager.K_LLAMABRO.equals(engine.kind()) && ms.visionReady()) {
+                        com.hunar.agent.core.TraceEvent v = new com.hunar.agent.core.TraceEvent();
+                        v.kind = com.hunar.agent.core.TraceEvent.VISION;
+                        v.detail = "reading the image with the vision encoder";
+                        v.result = "running";
+                        thread.add(v);
+                        notifyObservers();
+                        try {
+                            engine.load();
+                            com.hunar.agent.core.InferenceEngine e = engine.engine();
+                            if (e instanceof LlamaBroEngine) {
+                                byte[] bytes = java.nio.file.Files.readAllBytes(out.toPath());
+                                String answer = ((LlamaBroEngine) e).completeWithImage(bytes,
+                                        "What is on this screen? Name the app and the controls you can see. "
+                                                + "Two sentences at most.", 256);
+                                com.hunar.agent.core.TraceEvent say = new com.hunar.agent.core.TraceEvent();
+                                say.kind = com.hunar.agent.core.TraceEvent.SAY;
+                                say.detail = (answer == null || answer.trim().isEmpty())
+                                        ? "I looked at the image and got nothing back." : answer.trim();
+                                thread.add(say);
+                            }
+                        } catch (Exception ex) {
+                            String why = ex.getMessage();
+                            if (why == null || why.isEmpty()) why = "the model did not answer.";
+                            com.hunar.agent.core.TraceEvent v2 = new com.hunar.agent.core.TraceEvent();
+                            v2.kind = com.hunar.agent.core.TraceEvent.VISION;
+                            v2.ok = false;
+                            v2.detail = "I could not read that image. " + why;
+                            thread.add(v2);
+                        } finally {
+                            engine.unload();
+                            notifyObservers();
+                        }
+                    } else {
+                        com.hunar.agent.core.TraceEvent v = new com.hunar.agent.core.TraceEvent(
+                                com.hunar.agent.core.TraceEvent.VISION, "-", "vision", "no vision model in this build", "slot", false, 0);
+                        v.detail = vision.unavailableReason();
+                        thread.add(v);
+                    }
+                } catch (Exception e) {
+                    com.hunar.agent.core.TraceEvent t = new com.hunar.agent.core.TraceEvent();
+                    t.kind = "note";
+                    t.detail = "could not attach that image: " + e.getMessage();
+                    t.ok = false;
+                    thread.add(t);
+                }
+                notifyObservers();
+            }
+        });
+    }
+
+    public void runSkill(final String skillId, final Map<String, String> slots) {
+        activeSkillId = skillId;
+        io.execute(new Runnable() {
+            public void run() {
+                HunarAccessibilityService svc = HunarAccessibilityService.get();
+                if (svc == null) {
+                    status = "error";
+                    statusDetail = "Accessibility service is off. Turn Hunar on in Settings > Accessibility.";
+                    notifyObservers();
+                    return;
+                }
+                status = "running";
+                statusDetail = "";
+                lastTrace = "";
+                notifyObservers();
+                if (svc.overlay() != null) svc.overlay().setPill("Hunar - running");
+
+                final String runId = "run-" + System.currentTimeMillis();
+                SkillDoc skill = repo.current(skillId);
+                String note = "";
+                long tested = skill.testedVersionCode();
+                long installed = installedVersionCode(skill.targetPkg());
+                if (tested > 0 && installed > 0 && tested != installed) {
+                    note = "target app changed: tested on " + tested + ", installed " + installed;
+                    repo.appendDeviceFact(skill.targetPkg() + " versionCode " + installed + " (skill tested on " + tested + ")");
+                }
+
+                com.hunar.agent.core.Staleness stale = com.hunar.agent.core.Staleness.check(
+                        skill.targetPkg(), skill.testedVersionCode(), installedVersionCode(skill.targetPkg()));
+                if (stale.block) {
+                    com.hunar.agent.core.TraceEvent say = new com.hunar.agent.core.TraceEvent();
+                    say.kind = com.hunar.agent.core.TraceEvent.SAY;
+                    say.detail = stale.say;
+                    thread.add(say);
+                    status = "idle";
+                    statusDetail = stale.say;
+                    notifyObservers();
+                    return;
+                }
+                if (stale.warn) {
+                    com.hunar.agent.core.TraceEvent say = new com.hunar.agent.core.TraceEvent();
+                    say.kind = com.hunar.agent.core.TraceEvent.SAY;
+                    say.detail = stale.say;
+                    thread.add(say);
+                }
+
+                Interpreter interp = new Interpreter();
+                Interpreter.Outcome o = interp.run(skill, slots, new ExecutorUi(svc), new LiveListener(svc));
+
+                RunRecord r = new RunRecord();
+                r.skillId = skillId;
+                r.skillVersion = skill.version();
+                r.path = "fast";
+                r.ok = o.ok;
+                r.failureKind = o.failureKind;
+                r.failureMessage = o.failureMessage;
+                r.stepsRun = o.stepsRun;
+                r.guardsFired.addAll(o.guardsFired);
+                r.latencyMs = o.latencyMs();
+                r.llmLoaded = engine.isLoaded();
+                r.note = note;
+                log.insert(r);
+
+                lastTrace = join(o.trace);
+                for (int i = 0; i < thread.size(); i++) {
+                    com.hunar.agent.core.TraceEvent e = thread.get(i);
+                    if (e.runId.isEmpty() && (com.hunar.agent.core.TraceEvent.ACTION.equals(e.kind)
+                            || com.hunar.agent.core.TraceEvent.GUARD.equals(e.kind)
+                            || com.hunar.agent.core.TraceEvent.PAUSE.equals(e.kind)
+                            || com.hunar.agent.core.TraceEvent.NOTE.equals(e.kind))) {
+                        e.runId = runId;
+                    }
+                }
+                com.hunar.agent.core.TraceEvent say = new com.hunar.agent.core.TraceEvent();
+                say.kind = com.hunar.agent.core.TraceEvent.SAY;
+                say.runId = runId;
+                say.detail = o.ok ? spokenSuccess(skill) : spokenFailure(o.failure);
+                thread.add(say);
+                com.hunar.agent.core.TraceEvent summary = new com.hunar.agent.core.TraceEvent();
+                summary.kind = com.hunar.agent.core.TraceEvent.SUMMARY;
+                summary.runId = runId;
+                summary.stepId = String.valueOf(o.stepsRun);
+                summary.latencyMs = o.latencyMs();
+                summary.detail = String.valueOf(o.lastScreenRows);
+                summary.ok = o.ok;
+                thread.add(summary);
+                if (o.ok) {
+                    com.hunar.agent.core.TraceEvent foot = new com.hunar.agent.core.TraceEvent();
+                    foot.kind = com.hunar.agent.core.TraceEvent.NOTE;
+                    foot.action = "footer";
+                    foot.detail = "0 MB LLM  0 tokens  "
+                            + String.format(java.util.Locale.US, "%.1fs", o.latencyMs() / 1000.0)
+                            + "  " + o.lastScreenRows + " rows read";
+                    thread.add(foot);
+                    status = "done";
+                    lastBanner = r.banner();
+                    statusDetail = lastBanner;
+                    lastFailure = null;
+                    if (svc.overlay() != null) {
+                        svc.overlay().showBanner(lastBanner + " - " + skill.id(), true);
+                        svc.overlay().setPill("Hunar - idle");
+                    }
+                } else {
+                    lastFailure = o.failure;
+                    status = "paused";
+                    statusDetail = o.failure == null ? o.failureMessage : o.failure.headline();
+                    if (svc.overlay() != null) {
+                        svc.overlay().setPill("Hunar - needs a fix");
+                        svc.overlay().showFixCapture(o.failure.headline(), o.failureMessage, fixCallbacks(svc));
+                    }
+                }
+                notifyObservers();
+            }
+        });
+    }
+
+    private OverlayController.Callbacks fixCallbacks(final HunarAccessibilityService svc) {
+        return new OverlayController.Callbacks() {
+            public void onApprove() { }
+
+            public void onCancel() {
+                status = "idle";
+                statusDetail = "cancelled";
+                if (svc.overlay() != null) svc.overlay().setPill("Hunar - idle");
+                notifyObservers();
+            }
+
+            public void onCompile(String fixText) {
+                compileFix(fixText);
+            }
+        };
+    }
+
+    /** Compiles one guard from the user's own words. The model, if any, is unloaded before this returns. */
+    public void compileFix(final String fixText) {
+        io.execute(new Runnable() {
+            public void run() {
+                status = "compiling";
+                statusDetail = "compiling guard";
+                notifyObservers();
+                HunarAccessibilityService svc = HunarAccessibilityService.get();
+                SkillDoc skill = repo.current(activeSkillId);
+                FailureRecord failure = lastFailure == null
+                        ? new FailureRecord(FailureRecord.UNKNOWN, "", "no recorded failure") : lastFailure;
+                PruneResult tree = svc == null ? null : svc.snapshot();
+                GuardPatch patch = null;
+                String source = "rule";
+                engineNote = "";
+
+                if (!EngineManager.K_STUB.equals(engine.kind())) {
+                    try {
+                        engine.load();
+                        String prompt = SlowPathAgent.buildPatchPrompt(failure, tree, fixText, skill);
+                        String reply = engine.engine().complete(prompt, 512);
+                        Map<String, Object> parsed = Json.parseObjectLoose(reply);
+                        GuardPatch fromModel = GuardPatch.fromJson(parsed);
+                        List<String> problems = PatchValidator.problems(fromModel, skill);
+                        if (problems.isEmpty()) {
+                            patch = fromModel;
+                            source = "model";
+                        } else {
+                            engineNote = "model patch rejected: " + problems;
+                        }
+                    } catch (Exception e) {
+                        engineNote = "engine unavailable: " + e.getMessage();
+                        Log.w(TAG, "compile via engine failed: " + e.getMessage());
+                    } finally {
+                        // the model goes away the moment the guard is compiled
+                        engine.unload();
+                    }
+                }
+                if (patch == null) {
+                    patch = HeuristicCompiler.compile(fixText, failure, skill);
+                    source = patch.source;
+                }
+
+                String guardId = "g" + (skill.guardCount() + 1);
+                Map<String, Object> newRoot = patch.applyTo(skill.root, guardId);
+                String yaml = SkillYaml.dump(newRoot);
+                repo.stagePending(activeSkillId, yaml, guardId, failure.kind, patch.whySummary, source);
+
+                com.hunar.agent.core.TraceEvent staged = new com.hunar.agent.core.TraceEvent();
+                staged.kind = com.hunar.agent.core.TraceEvent.GUARD_STAGED;
+                staged.detail = stagedWhy;
+                staged.action = guardId;
+                staged.result = source;
+                thread.add(staged);
+                stagedPreview = patch.diffPreview();
+                stagedWhy = patch.whySummary;
+                stagedVersion = skill.version() + 1;
+                status = "staged";
+                statusDetail = "guard staged, waiting for one tap";
+                if (svc != null && svc.overlay() != null) {
+                    svc.overlay().showApproval("Staged guard - v" + skill.version() + " to v" + stagedVersion,
+                            stagedWhy, stagedPreview,
+                            source + " - " + guardId + " - " + (engine.isLoaded() ? "model loaded" : "0 MB LLM"),
+                            approveCallbacks(svc));
+                    svc.overlay().setPill("Hunar - approve guard");
+                }
+                notifyObservers();
+            }
+        });
+    }
+
+    private OverlayController.Callbacks approveCallbacks(final HunarAccessibilityService svc) {
+        return new OverlayController.Callbacks() {
+            public void onApprove() {
+                approve();
+            }
+
+            public void onCancel() {
+                discard();
+            }
+
+            public void onCompile(String fixText) { }
+        };
+    }
+
+    public void approve() {
+        io.execute(new Runnable() {
+            public void run() {
+                int v = repo.commitPending(activeSkillId);
+                status = "idle";
+                statusDetail = v < 0 ? "nothing staged" : "committed v" + v + " - model unloaded";
+                if (v > 0) {
+                    String sha = repo.ledger(activeSkillId).isEmpty() ? ""
+                            : String.valueOf(repo.ledger(activeSkillId).get(repo.ledger(activeSkillId).size() - 1).get("sha256"));
+                    lastBanner = "guard committed - v" + v + " - sha " + (sha.length() > 12 ? sha.substring(0, 12) : sha);
+                    com.hunar.agent.core.TraceEvent c = new com.hunar.agent.core.TraceEvent();
+                    c.kind = com.hunar.agent.core.TraceEvent.COMMIT;
+                    c.action = "v" + v;
+                    c.result = "committed";
+                    c.detail = "sha256 " + (sha.length() > 12 ? sha.substring(0, 12) : sha);
+                    thread.add(c);
+                    HunarAccessibilityService svc = HunarAccessibilityService.get();
+                    if (svc != null && svc.overlay() != null) {
+                        svc.overlay().showBanner(lastBanner, true);
+                        svc.overlay().setPill("Hunar - idle");
+                    }
+                }
+                notifyObservers();
+            }
+        });
+    }
+
+    public void discard() {
+        repo.discardPending(activeSkillId);
+        status = "idle";
+        statusDetail = "patch discarded";
+        HunarAccessibilityService svc = HunarAccessibilityService.get();
+        if (svc != null && svc.overlay() != null) svc.overlay().setPill("Hunar - idle");
+        notifyObservers();
+    }
+
+    /** The 20-repeat check the deck publishes. */
+    public void repeat(final String skillId, final int times, final Map<String, String> slots) {
+        io.execute(new Runnable() {
+            public void run() {
+                HunarAccessibilityService svc = HunarAccessibilityService.get();
+                if (svc == null) {
+                    status = "error";
+                    statusDetail = "Accessibility service is off";
+                    notifyObservers();
+                    return;
+                }
+                status = "running";
+                notifyObservers();
+                SkillDoc skill = repo.current(skillId);
+                int pass = 0;
+                int repeats = 0;
+                for (int i = 0; i < times; i++) {
+                    statusDetail = "repeat " + (i + 1) + " of " + times;
+                    notifyObservers();
+                    Interpreter.Outcome o = new Interpreter().run(skill, slots, new ExecutorUi(svc), new LiveListener(svc));
+                    RunRecord r = new RunRecord();
+                    r.skillId = skillId;
+                    r.skillVersion = skill.version();
+                    r.ok = o.ok;
+                    r.failureKind = o.failureKind;
+                    r.failureMessage = o.failureMessage;
+                    r.stepsRun = o.stepsRun;
+                    r.guardsFired.addAll(o.guardsFired);
+                    r.latencyMs = o.latencyMs();
+                    r.note = "repeat " + (i + 1) + " of " + times;
+                    log.insert(r);
+                    if (o.ok) pass++;
+                    else repeats++;
+                }
+                lastRepeatPass = pass;
+                lastRepeatTotal = times;
+                status = "done";
+                lastBanner = times + " repeats - " + pass + " passed - " + repeats + " failed";
+                statusDetail = lastBanner;
+                if (svc.overlay() != null) {
+                    svc.overlay().showBanner(lastBanner, repeats == 0);
+                    svc.overlay().setPill("Hunar - idle");
+                }
+                notifyObservers();
+            }
+        });
+    }
+
+    public long installedVersionCode(String pkg) {
+        try {
+            PackageInfo pi = ctx.getPackageManager().getPackageInfo(pkg, 0);
+            return android.os.Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    static String join(List<String> lines) {
+        StringBuilder sb = new StringBuilder();
+        for (String l : lines) sb.append(l).append('\n');
+        return sb.toString();
+    }
+
+    /** Live trace plus a blocking confirm, so a send/pay step can never slip through. */
+    private final class LiveListener implements Interpreter.Listener {
+        private final HunarAccessibilityService svc;
+
+        LiveListener(HunarAccessibilityService svc) {
+            this.svc = svc;
+        }
+
+        public void trace(String line) {
+            Log.i(TAG, line);
+        }
+
+        public void onEvent(com.hunar.agent.core.TraceEvent event) {
+            if (event == null) return;
+            if (com.hunar.agent.core.TraceEvent.PAUSE.equals(event.kind)) {
+                com.hunar.agent.core.TraceEvent p = new com.hunar.agent.core.TraceEvent();
+                p.kind = com.hunar.agent.core.TraceEvent.PAUSE;
+                p.stepId = event.stepId;
+                p.action = event.target;
+                p.result = event.result;
+                p.detail = event.detail;
+                p.ok = false;
+                thread.add(p);
+            } else {
+                thread.add(event);
+            }
+            notifyObservers();
+        }
+
+        public boolean confirm(final String prompt) {
+            final CountDownLatch latch = new CountDownLatch(1);
+            final boolean[] yes = new boolean[]{false};
+            if (svc == null || svc.overlay() == null) return false;
+            main.post(new Runnable() {
+                public void run() {
+                    svc.overlay().showApproval("Confirm this step", prompt, "requires_confirm: true",
+                            "safety gate", new OverlayController.Callbacks() {
+                                public void onApprove() {
+                                    yes[0] = true;
+                                    latch.countDown();
+                                }
+
+                                public void onCancel() {
+                                    latch.countDown();
+                                }
+
+                                public void onCompile(String fixText) { }
+                            });
+                }
+            });
+            try {
+                if (!latch.await(90, TimeUnit.SECONDS)) return false;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+            return yes[0];
+        }
+    }
+
+    public Map<String, String> defaultSlots(String skillId) {
+        Map<String, String> m = new LinkedHashMap<String, String>();
+        SkillDoc d = repo.current(skillId);
+        for (Map.Entry<String, Object> e : d.slots().entrySet()) {
+            m.put(e.getKey(), demoValue(e.getKey()));
+        }
+        return m;
+    }
+
+    /** Plain words, never system phrasing. This is the voice that carries the product. */
+    static String spokenSuccess(SkillDoc skill) {
+        String job = skill.id().replace('_', ' ');
+        return "Done. I finished the note in Keep and saved it.";
+    }
+
+    static String spokenFailure(FailureRecord f) {
+        if (f == null) return "I stopped before touching anything else.";
+        if (FailureRecord.IME_OCCLUSION.equals(f.kind)) {
+            return "I stopped at the note field. The keyboard is covering it, so I did not tap through it.";
+        }
+        if (FailureRecord.DIALOG_BLOCKING.equals(f.kind)) {
+            String d = f.dialogText == null ? "A dialog" : "\"" + f.dialogText + "\"";
+            return "I stopped at the note field. " + d + " was in the way, and I would rather stop than tap something I did not expect.";
+        }
+        if (FailureRecord.AMBIGUOUS_MATCH.equals(f.kind)) {
+            return "I stopped because two things on screen looked like the target. I will not guess between them.";
+        }
+        if (FailureRecord.TARGET_NOT_FOUND.equals(f.kind)) {
+            return "I stopped because the field I needed was not on screen.";
+        }
+        if (FailureRecord.CONFIRM_DENIED.equals(f.kind)) {
+            return "You said no to that step, so I stopped there.";
+        }
+        return "I stopped: " + (f.message == null ? "something did not look right." : f.message);
+    }
+
+    static String demoValue(String slot) {
+        if ("title".equals(slot)) return "Order 4471 packed";
+        if ("body".equals(slot)) return "Packed 14:05, courier pickup 16:30";
+        return "value";
+    }
+}

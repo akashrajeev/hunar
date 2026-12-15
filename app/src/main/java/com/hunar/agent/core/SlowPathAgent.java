@@ -1,0 +1,121 @@
+package com.hunar.agent.core;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * The bounded slow path: at most five actions, one JSON action per model turn,
+ * and it stops on ambiguity instead of tapping something plausible.
+ */
+public final class SlowPathAgent {
+    public static final int MAX_ACTIONS = 5;
+
+    public static final class Result {
+        public boolean ok;
+        public int actions;
+        public FailureRecord failure;
+        public String transcript = "";
+    }
+
+    private final Interpreter interpreter = new Interpreter();
+
+    public Result explore(String goal, SkillDoc skill, Map<String, String> slots, Interpreter.Ui ui,
+                          InferenceEngine engine, Interpreter.Listener l) {
+        Result r = new Result();
+        if (engine == null) {
+            r.failure = new FailureRecord(FailureRecord.NO_ENGINE, "", "no inference engine configured");
+            return r;
+        }
+        StringBuilder log = new StringBuilder();
+        for (int i = 0; i < MAX_ACTIONS; i++) {
+            PruneResult t = ui.snapshot();
+            String prompt = buildPrompt(goal, t, i);
+            String reply;
+            try {
+                reply = engine.complete(prompt, 512);
+            } catch (Exception e) {
+                r.failure = new FailureRecord(FailureRecord.NO_ENGINE, "", "engine error: " + e.getMessage());
+                return r;
+            }
+            log.append("turn ").append(i + 1).append(": ").append(reply == null ? "" : reply.trim()).append('\n');
+            Map<String, Object> action = Json.parseObjectLoose(reply);
+            if (action == null) {
+                r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "model did not return a JSON action");
+                r.transcript = log.toString();
+                return r;
+            }
+            String name = Y.str(action, "action", "");
+            if ("give_up".equals(name) || "done".equals(name) || name.isEmpty()) {
+                r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "model stopped: " + Y.str(action, "why", name));
+                r.transcript = log.toString();
+                return r;
+            }
+            ActionSpec a = toActionSpec(action);
+            r.actions++;
+            Interpreter.Outcome o = interpreter.executeSingle(a, skill, slots, ui, l);
+            if (!o.ok) {
+                r.failure = o.failure;
+                r.transcript = log.toString();
+                return r;
+            }
+        }
+        r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "hit the " + MAX_ACTIONS + " action bound without finishing");
+        r.transcript = log.toString();
+        return r;
+    }
+
+    static ActionSpec toActionSpec(Map<String, Object> m) {
+        ActionSpec a = new ActionSpec();
+        String name = Y.str(m, "action", "");
+        a.action = name;
+        String viewId = Y.str(m, "view_id", Y.str(m, "id", null));
+        String text = Y.str(m, "text", null);
+        if (viewId != null) a.selector = Selector.byViewId(viewId);
+        else if (text != null) a.selector = Selector.byText(text);
+        a.text = text;
+        a.value = Y.str(m, "value", null);
+        a.timeoutMs = Y.i(m, "timeout_ms", 2500);
+        return a;
+    }
+
+    public static String buildPrompt(String goal, PruneResult t, int turn) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("You are the planner inside an Android automation agent. ");
+        sb.append("You see one pruned screen tree. Reply with exactly one JSON object, no prose.\n");
+        sb.append("Allowed: {\"action\":\"tap\",\"view_id\":\"...\"} | {\"action\":\"tap\",\"text\":\"...\"} | ");
+        sb.append("{\"action\":\"type\",\"view_id\":\"...\",\"value\":\"...\"} | {\"action\":\"scroll\"} | ");
+        sb.append("{\"action\":\"back\"} | {\"action\":\"done\"} | {\"action\":\"give_up\",\"why\":\"...\"}\n");
+        sb.append("Rules: only use view ids or text that appear in the tree. ");
+        sb.append("If two rows could be the target, or the goal is unclear, reply give_up. ");
+        sb.append("Never invent ids. Never send, pay or delete.\n");
+        sb.append("Goal: ").append(goal).append('\n');
+        sb.append("Turn: ").append(turn + 1).append(" of ").append(MAX_ACTIONS).append('\n');
+        sb.append("Tree:\n").append(t == null ? "(no screen)" : t.promptText()).append('\n');
+        return sb.toString();
+    }
+
+    /** Prompt for the guard compiler: constrained JSON only (blueprint 3.3B). */
+    public static String buildPatchPrompt(FailureRecord f, PruneResult t, String fixText, SkillDoc skill) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("You write one small JSON guard patch for an Android skill file. Output JSON only.\n");
+        sb.append("Schema: {\"target_step_id\":string,\"phase\":\"pre\"|\"post\",\"when_condition\":string,");
+        sb.append("\"when_value\":string|null,\"why_summary\":string,\"fix_actions\":[{\"action\":string,\"text\":string|null}],");
+        sb.append("\"verify_condition\":string}\n");
+        sb.append("Allowed conditions: ime_covers_target, node_visible_above_ime, node_visible, view_id_present, ");
+        sb.append("text_present, dialog_text_present, dialog_dismissed, keyboard_hidden, app_in_foreground\n");
+        sb.append("Allowed actions: tap, tap_text, type, launch_app, hide_keyboard, retry_step, wait_for_node, scroll, back, dismiss_dialog\n");
+        sb.append("Always end fix_actions with retry_step.\n");
+        sb.append("Failure: ").append(f.kind).append(" on step ").append(f.stepId).append(" - ").append(f.message).append('\n');
+        if (f.dialogText != null) sb.append("Dialog text: ").append(f.dialogText).append('\n');
+        sb.append("User's fix, in their words: ").append(fixText).append('\n');
+        sb.append("Steps: ");
+        List<Map<String, Object>> steps = skill.steps();
+        for (int i = 0; i < steps.size(); i++) {
+            if (i > 0) sb.append(", ");
+            sb.append(Y.str(steps.get(i), "id", "?")).append(':').append(Y.str(steps.get(i), "action", "?"));
+        }
+        sb.append('\n');
+        sb.append("Tree at failure:\n").append(t == null ? "(none)" : t.promptText()).append('\n');
+        return sb.toString();
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Hunar</string>
+    <string name="service_label">Hunar - on-device agent</string>
+    <string name="service_description">Hunar reads the screen you are on, runs the steps you taught it, and stops the moment something is unclear. Nothing leaves the phone.</string>
+</resources>

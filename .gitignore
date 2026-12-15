@@ -1,0 +1,13 @@
+# build output
+build/
+app/build/
+.gradle/
+local.properties
+*.iml
+.idea/
+
+# never commit signing material or secrets
+keystore/
+*.jks
+*.keystore
+.env

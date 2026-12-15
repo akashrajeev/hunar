@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="HunarTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FFFFFF</item>
+        <item name="android:colorPrimary">#0B2C4A</item>
+        <item name="android:colorPrimaryDark">#0B2C4A</item>
+        <item name="android:colorAccent">#E06620</item>
+        <item name="android:statusBarColor">#0B2C4A</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:textColorPrimary">#1E293B</item>
+    </style>
+</resources>

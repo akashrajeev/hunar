@@ -1,0 +1,633 @@
+package com.hunar.agent.jvmtest;
+
+import com.hunar.agent.core.*;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Off-device harness for the pure logic: pruner, YAML round-trip, guard compilation,
+ * patch validation, the deterministic runner against a simulated Keep screen, metrics.
+ * This is not a device test. It runs on a desktop JVM with fake screens.
+ */
+public final class Harness {
+    static int pass, fail;
+    static final StringBuilder log = new StringBuilder();
+
+    public static void main(String[] args) throws Exception {
+        testYamlRoundTrip();
+        testPruner();
+        testImeGuardLoop();
+        testDialogGuardLoop();
+        testAmbiguityStops();
+        testSafetyGate();
+        testHeuristicVariants();
+        testMetrics();
+        testSlowPathNoEngine();
+        testDiff();
+        testDock();
+        testTraceSequence();
+        testBinder();
+        testKeyboardPlan();
+        testPreflight();
+        testSelfCorrect();
+        testStaleness();
+        testGgufHeader();
+        testEngineStatus();
+        testFit();
+        testFastPathWithoutEngine();
+        System.out.println(log);
+        System.out.println("PASS " + pass + "  FAIL " + fail);
+        if (fail > 0) System.exit(1);
+    }
+
+    // ---------- helpers ----------
+    static void check(String name, boolean ok, String detail) {
+        if (ok) { pass++; log.append("PASS  ").append(name).append('\n'); }
+        else { fail++; log.append("FAIL  ").append(name).append("  <- ").append(detail).append('\n'); }
+    }
+
+    static void eq(String name, Object want, Object got) {
+        boolean ok = want == null ? got == null : want.equals(got);
+        check(name, ok, "want=" + want + " got=" + got);
+    }
+
+    /** A fake phone: Keep list, editor, soft keyboard that covers the note body, optional modal. */
+    static final class FakeUi implements Interpreter.Ui {
+        boolean appOpen, noteOpen, imeOpen;
+        int imeTop = 1420;
+        String title = "", body = "";
+        String dialogTitle;
+        boolean twoSaves;
+        boolean imeOnType = true;
+
+        public PruneResult snapshot() {
+            PruneResult t = new PruneResult();
+            t.pkg = appOpen ? "com.google.android.keep" : "com.android.launcher";
+            t.imeOpen = imeOpen;
+            t.imeTopY = imeOpen ? imeTop : 0;
+            t.rawNodeCount = 214;
+            t.rawCharCount = 214 * 62;
+            if (dialogTitle != null && noteOpen) {
+                addDialog(t, "TXT", "", dialogTitle, 40, 900, 1000, 1000);
+                addDialog(t, "BTN", "", "Not now", 40, 1150, 400, 1240);
+                addDialog(t, "BTN", "", "Sync now", 500, 1150, 1000, 1240);
+                return t;
+            }
+            if (!appOpen) {
+                add(t, "BTN", "", "Keep", "", 40, 400, 300, 600);
+            } else if (!noteOpen) {
+                add(t, "BTN", "com.google.android.keep:id/new_note_button", "Take a note", "", 40, 1900, 1000, 2020);
+            } else {
+                add(t, "EDIT", "com.google.android.keep:id/editable_title", title, "Title", 40, 320, 1040, 420);
+                add(t, "EDIT", "com.google.android.keep:id/edit_note_text", body, "Note", 40, 1480, 1040, 1620);
+                add(t, "BTN", "com.google.android.keep:id/menu_save", "Save", "", 900, 180, 1040, 260);
+                if (twoSaves) add(t, "BTN", "com.google.android.keep:id/menu_save_alt", "Save", "", 600, 180, 740, 260);
+            }
+            for (PrunedNode n : t.nodes) {
+                if (t.imeOpen && n.y2 > t.imeTopY && (n.editable || n.clickable)) n.occluded = true;
+            }
+            return t;
+        }
+
+        void add(PruneResult t, String role, String id, String text, String hint, int x1, int y1, int x2, int y2) {
+            PrunedNode n = new PrunedNode();
+            n.idx = t.nodes.size() + 1;
+            n.role = role; n.viewId = id; n.text = text; n.hint = hint;
+            n.x1 = x1; n.y1 = y1; n.x2 = x2; n.y2 = y2;
+            n.clickable = role.equals("BTN"); n.editable = role.equals("EDIT");
+            t.nodes.add(n);
+        }
+
+        void addDialog(PruneResult t, String role, String id, String text, int x1, int y1, int x2, int y2) {
+            add(t, role, id, text, "", x1, y1, x2, y2);
+            t.nodes.get(t.nodes.size() - 1).dialog = true;
+        }
+
+        public boolean launchApp(String pkg) {
+            appOpen = "com.google.android.keep".equals(pkg);
+            noteOpen = false;
+            imeOpen = false;
+            return appOpen;
+        }
+
+        public boolean tap(PrunedNode node) {
+            if (node == null) return false;
+            if (dialogTitle != null && node.label().equals("Not now")) { dialogTitle = null; return true; }
+            if (dialogTitle != null && node.label().equals("Sync now")) { dialogTitle = null; return true; }
+            if (node.simpleViewId().equals("new_note_button")) { noteOpen = true; return true; }
+            return true;
+        }
+
+        public boolean tapText(String text) {
+            if (dialogTitle != null && text.equals("Not now")) { dialogTitle = null; return true; }
+            return true;
+        }
+
+        public boolean setText(PrunedNode node, String text) {
+            if (node == null) return false;
+            if (node.occluded) return false;
+            if (node.simpleViewId().equals("editable_title")) title = text;
+            else if (node.simpleViewId().equals("edit_note_text")) body = text;
+            if (imeOnType) imeOpen = true;
+            return true;
+        }
+
+        public boolean hideKeyboard() { imeOpen = false; return true; }
+
+        public boolean back() { if (imeOpen) { imeOpen = false; return true; } return true; }
+
+        public boolean scroll(PrunedNode node, boolean forward) { return true; }
+
+        public boolean waitFor(Condition c, int timeoutMs) {
+            for (int i = 0; i < 4; i++) if (Conditions.eval(c, snapshot())) return true;
+            return false;
+        }
+    }
+
+    static final class Silent implements Interpreter.Listener {
+        final List<String> lines = new ArrayList<String>();
+        public void trace(String line) { lines.add(line); }
+        public boolean confirm(String prompt) { return true; }
+    }
+
+    static Map<String, String> slots() {
+        Map<String, String> m = new LinkedHashMap<String, String>();
+        m.put("title", "Order 4471 packed");
+        m.put("body", "Packed 14:05, courier at 16:30");
+        return m;
+    }
+
+    // ---------- tests ----------
+    static void testYamlRoundTrip() {
+        String yaml = DemoSeed.keepSkillV1Yaml();
+        SkillDoc d = SkillDoc.parse(yaml);
+        eq("yaml: id", "log_update_to_keep", d.id());
+        eq("yaml: version", Integer.valueOf(1), Integer.valueOf(d.version()));
+        eq("yaml: steps", Integer.valueOf(4), Integer.valueOf(d.steps().size()));
+        eq("yaml: guards", Integer.valueOf(0), Integer.valueOf(d.guardCount()));
+        String again = d.toYaml();
+        SkillDoc d2 = SkillDoc.parse(again);
+        eq("yaml: round-trip id", d.id(), d2.id());
+        eq("yaml: round-trip steps", Integer.valueOf(d.steps().size()), Integer.valueOf(d2.steps().size()));
+        check("yaml: text is readable", again.contains("skill_id: log_update_to_keep") && again.contains("edit_note_text"), again.substring(0, Math.min(200, again.length())));
+        eq("yaml: sha stable", d.sha256(), d2.sha256());
+    }
+
+    static Node node(String cls, String id, String text, String hint, int x1, int y1, int x2, int y2,
+                     boolean clickable, boolean editable) {
+        Node n = new Node();
+        n.pkg = "com.google.android.keep";
+        n.cls = cls;
+        n.viewId = "com.google.android.keep:id/" + id;
+        n.text = text;
+        n.hint = hint;
+        n.x1 = x1; n.y1 = y1; n.x2 = x2; n.y2 = y2;
+        n.clickable = clickable;
+        n.editable = editable;
+        return n;
+    }
+
+    static void testPruner() {
+        Node root = new Node();
+        root.pkg = "com.google.android.keep";
+        root.cls = "FrameLayout";
+        root.x1 = 0; root.y1 = 0; root.x2 = 1080; root.y2 = 2400;
+        Node container = new Node();
+        container.cls = "LinearLayout";
+        container.x1 = 0; container.y1 = 0; container.x2 = 1080; container.y2 = 400;
+        Node note = node("EditText", "edit_note_text", "", "Note", 40, 1480, 1040, 1620, false, true);
+        container.children.add(note);
+        root.children.add(node("Button", "new_note_button", "Take a note", "", 40, 1900, 1000, 2020, true, false));
+        root.children.add(node("EditText", "editable_title", "", "Title", 40, 320, 1040, 420, false, true));
+        root.children.add(container);
+        PruneResult t = new UiTreePruner().prune(root, "com.google.android.keep", 1420, 214, 14);
+        eq("pruner: keeps the three addressable rows", Integer.valueOf(3), Integer.valueOf(t.prunedCount()));
+        PrunedNode noteRow = null;
+        for (PrunedNode p : t.nodes) if (p.simpleViewId().equals("edit_note_text")) noteRow = p;
+        check("pruner: finds the note field", noteRow != null, t.promptText());
+        check("pruner: marks it covered by the keyboard", noteRow != null && noteRow.occluded, t.promptText());
+        check("pruner: prompt names the IME", t.promptText().contains("IME_OPEN: true"), t.promptText());
+        check("pruner: prompt is compact", t.promptChars() < 1200, "chars=" + t.promptChars());
+        check("pruner: reduction over 60%", t.reductionPercent() > 60, "pct=" + t.reductionPercent());
+        check("pruner: rows are addressable by index", t.byIdx(1) != null && t.byIdx(1).idx == 1, t.promptText());
+    }
+
+    static void testImeGuardLoop() {
+        FakeUi ui = new FakeUi();
+        ui.dialogTitle = null;
+        SkillDoc v1 = SkillDoc.parse(DemoSeed.keepSkillV1Yaml());
+        Interpreter interp = new Interpreter();
+        Interpreter.Outcome cold = interp.run(v1, slots(), ui, new Silent());
+        check("cold: run 1 stops instead of tapping through the keyboard", !cold.ok, cold.trace.toString());
+        eq("cold: failure kind", FailureRecord.IME_OCCLUSION, cold.failureKind);
+        eq("cold: failure step", "s4", cold.failure.stepId);
+
+        GuardPatch patch = HeuristicCompiler.compile("hide the keyboard, then type", cold.failure, v1);
+        List<String> problems = PatchValidator.problems(patch, v1);
+        check("patch: validates", problems.isEmpty(), problems.toString());
+        eq("patch: attaches to the failed step", "s4", patch.targetStepId);
+        eq("patch: when", Conditions.IME_COVERS_TARGET, patch.whenCondition);
+
+        String guardId = "g" + (v1.guardCount() + 1);
+        Map<String, Object> v2root = patch.applyTo(v1.root, guardId);
+        SkillDoc v2 = new SkillDoc(v2root);
+        eq("patch: version bumped", Integer.valueOf(2), Integer.valueOf(v2.version()));
+        eq("patch: guard count", Integer.valueOf(1), Integer.valueOf(v2.guardCount()));
+        check("patch: guard is readable yaml", v2.toYaml().contains("hide_keyboard") && v2.toYaml().contains("why:"), v2.toYaml());
+
+        FakeUi ui2 = new FakeUi();
+        Interpreter.Outcome warm = new Interpreter().run(v2, slots(), ui2, new Silent());
+        check("warm: run 2 passes with the guard", warm.ok, warm.trace.toString());
+        eq("warm: guard fired", 1, warm.guardsFired.size());
+        eq("warm: guard id", guardId, warm.guardsFired.get(0));
+        eq("warm: note body written", "Packed 14:05, courier at 16:30", ui2.body);
+
+        // 20 repeats: the recorded failure must not come back.
+        int repeats = 0;
+        boolean allOk = true;
+        for (int i = 0; i < 20; i++) {
+            FakeUi u = new FakeUi();
+            Interpreter.Outcome o = new Interpreter().run(v2, slots(), u, new Silent());
+            if (!o.ok) { allOk = false; repeats++; }
+        }
+        check("warm: 20 of 20 pass with no repeat of the recorded failure", allOk, "failures=" + repeats);
+    }
+
+    static void testDialogGuardLoop() {
+        FakeUi ui = new FakeUi();
+        ui.dialogTitle = "Sync now?";
+        ui.imeOnType = false;
+        SkillDoc v1 = SkillDoc.parse(DemoSeed.keepSkillV1Yaml());
+        Interpreter.Outcome cold = new Interpreter().run(v1, slots(), ui, new Silent());
+        check("dialog: run 1 stops on the modal", !cold.ok, cold.trace.toString());
+        eq("dialog: failure kind", FailureRecord.DIALOG_BLOCKING, cold.failureKind);
+        eq("dialog: captured modal text", "Sync now?", cold.failure.dialogText);
+
+        GuardPatch patch = HeuristicCompiler.compile("dismiss the popup by tapping \"Not now\"", cold.failure, v1);
+        check("dialog: patch validates", PatchValidator.problems(patch, v1).isEmpty(), PatchValidator.problems(patch, v1).toString());
+        eq("dialog: when", Conditions.DIALOG_TEXT_PRESENT, patch.whenCondition);
+        eq("dialog: verify", Conditions.DIALOG_DISMISSED, patch.verifyCondition);
+        SkillDoc v2 = new SkillDoc(patch.applyTo(v1.root, "g1"));
+
+        FakeUi ui2 = new FakeUi();
+        ui2.dialogTitle = "Sync now?";
+        ui2.imeOnType = false;
+        Interpreter.Outcome warm = new Interpreter().run(v2, slots(), ui2, new Silent());
+        check("dialog: run 2 passes", warm.ok, warm.trace.toString());
+        eq("dialog: modal dismissed", null, ui2.dialogTitle);
+    }
+
+    static void testAmbiguityStops() {
+        FakeUi ui = new FakeUi();
+        ui.appOpen = true;
+        ui.noteOpen = true;
+        ui.twoSaves = true;
+        Map<String, Object> root = DemoSeed.keepSkillV1();
+        List<Object> steps = Y.list(
+                Y.map("id", "s1", "action", "tap", "selector", Y.map("text", "Save")));
+        root.put("steps", steps);
+        root.put("completion_check", Y.list());
+        SkillDoc skill = new SkillDoc(root);
+        Interpreter.Outcome o = new Interpreter().run(skill, slots(), ui, new Silent());
+        check("ambiguity: two matches stops the run", !o.ok, o.trace.toString());
+        eq("ambiguity: failure kind", FailureRecord.AMBIGUOUS_MATCH, o.failureKind);
+    }
+
+    static void testSafetyGate() {
+        ActionSpec send = ActionSpec.from(Y.map("action", "tap", "selector", Y.map("text", "Send")));
+        check("safety: send needs a confirm", SafetyGate.needsConfirm(send), send.describe());
+        ActionSpec harmless = ActionSpec.from(Y.map("action", "tap", "selector", Y.map("text", "Take a note")));
+        check("safety: ordinary tap does not", !SafetyGate.needsConfirm(harmless), harmless.describe());
+        ActionSpec pay = ActionSpec.from(Y.map("action", "pay"));
+        check("safety: pay needs a confirm", SafetyGate.needsConfirm(pay), pay.describe());
+
+        // A declined confirm must stop the run.
+        Map<String, Object> root = DemoSeed.keepSkillV1();
+        root.put("steps", Y.list(Y.map("id", "s1", "action", "tap", "selector", Y.map("text", "Send"), "requires_confirm", Boolean.TRUE)));
+        root.put("completion_check", Y.list());
+        Interpreter.Outcome o = new Interpreter().run(new SkillDoc(root), slots(), new FakeUi(), new Interpreter.Listener() {
+            public void trace(String line) { }
+            public boolean confirm(String prompt) { return false; }
+        });
+        eq("safety: declined confirm stops the run", FailureRecord.CONFIRM_DENIED, o.failureKind);
+    }
+
+    static void testHeuristicVariants() {
+        FailureRecord f = new FailureRecord(FailureRecord.TARGET_NOT_FOUND, "s2", "not on screen");
+        String[] fixes = {"hide the keyboard", "close the popup", "scroll down a bit", "wait a second", "tap \"Take a note\"", "asdfgh"};
+        for (String fix : fixes) {
+            GuardPatch p = HeuristicCompiler.compile(fix, f, SkillDoc.parse(DemoSeed.keepSkillV1Yaml()));
+            List<String> problems = PatchValidator.problems(p, SkillDoc.parse(DemoSeed.keepSkillV1Yaml()));
+            check("heuristic: \"" + fix + "\" compiles a valid guard", problems.isEmpty(), problems.toString());
+        }
+        GuardPatch q = HeuristicCompiler.compile("tap \"Take a note\"", f, SkillDoc.parse(DemoSeed.keepSkillV1Yaml()));
+        eq("heuristic: reads the quoted target", "Take a note", q.whenValue);
+        GuardPatch waitPatch = HeuristicCompiler.compile("wait a second for it", f, SkillDoc.parse(DemoSeed.keepSkillV1Yaml()));
+        eq("heuristic: a wait fix watches the foreground app", Conditions.APP_IN_FOREGROUND, waitPatch.whenCondition);
+        check("heuristic: a wait fix waits for the real field",
+                !Y.map(waitPatch.fixActions.get(0), "selector").isEmpty(), waitPatch.fixActions.get(0).toString());
+        GuardPatch def = HeuristicCompiler.compile("asdfgh", f, SkillDoc.parse(DemoSeed.keepSkillV1Yaml()));
+        eq("heuristic: unknown words fall back honestly", "rule-default", def.source);
+    }
+
+    static void testMetrics() {
+        List<Map<String, Object>> runs = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> ledger = new ArrayList<Map<String, Object>>();
+        long t0 = 1000, t1 = 2000, t2 = 3000;
+        RunRecord slow = new RunRecord();
+        slow.ts = t0; slow.skillId = "log_update_to_keep"; slow.path = "slow"; slow.ok = false;
+        slow.failureKind = FailureRecord.IME_OCCLUSION; slow.latencyMs = 4200; slow.llmLoaded = true;
+        runs.add(slow.toMap());
+        ledger.add(Y.map("type", "guard", "ts", Long.valueOf(t1), "skill_id", "log_update_to_keep", "failure_kind", FailureRecord.IME_OCCLUSION));
+        RunRecord fast = new RunRecord();
+        fast.ts = t1 + 1; fast.skillId = "log_update_to_keep"; fast.ok = true; fast.latencyMs = 900;
+        fast.guardsFired.add("g1");
+        runs.add(fast.toMap());
+        RunRecord again = new RunRecord();
+        again.ts = t2; again.skillId = "log_update_to_keep"; again.ok = false;
+        again.failureKind = FailureRecord.IME_OCCLUSION; again.latencyMs = 800;
+        runs.add(again.toMap());
+        Metrics m = Metrics.compute(runs, ledger);
+        eq("metrics: runs", Integer.valueOf(3), Integer.valueOf(m.runs));
+        eq("metrics: guard hits", Integer.valueOf(1), Integer.valueOf(m.guardHits));
+        eq("metrics: repeat of a recorded failure counted once", Integer.valueOf(1), Integer.valueOf(m.recurringFailures));
+        eq("metrics: guards committed", Integer.valueOf(1), Integer.valueOf(m.guardsCommitted));
+    }
+
+    static void testSlowPathNoEngine() {
+        SlowPathAgent a = new SlowPathAgent();
+        SlowPathAgent.Result r = a.explore("save a note", SkillDoc.parse(DemoSeed.keepSkillV1Yaml()), slots(), new FakeUi(), null, new Silent());
+        eq("slow path: no engine is a clean stop", FailureRecord.NO_ENGINE, r.failure.kind);
+
+        InferenceEngine giveUp = new InferenceEngine() {
+            public String name() { return "stub"; }
+            public void load() { }
+            public String complete(String prompt, int maxTokens) { return "{\"action\":\"give_up\",\"why\":\"two candidates\"}"; }
+            public void close() { }
+            public boolean isLoaded() { return true; }
+            public long loadMillis() { return 0; }
+            public double tokensPerSecond() { return 0; }
+            public int tokenCeiling() { return 2048; }
+        };
+        SlowPathAgent.Result r2 = a.explore("save a note", SkillDoc.parse(DemoSeed.keepSkillV1Yaml()), slots(), new FakeUi(), giveUp, new Silent());
+        eq("slow path: a model give-up is a clean stop", FailureRecord.UNKNOWN, r2.failure.kind);
+        check("slow path: give-up reason is kept", r2.failure.message.contains("two candidates"), r2.failure.message);
+
+        String prompt = SlowPathAgent.buildPrompt("save a note", new FakeUi().snapshot(), 0);
+        check("slow path: prompt carries the tree", prompt.contains("APP:") && prompt.contains("Goal: save a note"), prompt);
+        check("slow path: prompt is bounded to 5 actions", prompt.contains("5"), prompt);
+    }
+
+    static void testDiff() {
+        String a = DemoSeed.keepSkillV1Yaml();
+        SkillDoc v1 = SkillDoc.parse(a);
+        GuardPatch p = HeuristicCompiler.compile("hide the keyboard", new FailureRecord(FailureRecord.IME_OCCLUSION, "s4", "x"), v1);
+        String b = new SkillDoc(p.applyTo(v1.root, "g1")).toYaml();
+        List<Diff.Line> d = Diff.lines(a, b);
+        check("diff: shows added lines", Diff.added(d) > 0, "added=" + Diff.added(d));
+        check("diff: guard text appears in the diff", diffText(d).contains("hide_keyboard"), diffText(d));
+    }
+
+    static void testTraceSequence() {
+        final java.util.List<com.hunar.agent.core.TraceEvent> events = new ArrayList<com.hunar.agent.core.TraceEvent>();
+        Interpreter.Listener collector = new Interpreter.Listener() {
+            public void trace(String line) { }
+            public boolean confirm(String prompt) { return true; }
+            public void onEvent(com.hunar.agent.core.TraceEvent e) { events.add(e); }
+        };
+        SkillDoc v1 = SkillDoc.parse(DemoSeed.keepSkillV1Yaml());
+        Interpreter.Outcome cold = new Interpreter().run(v1, slots(), new FakeUi(), collector);
+        check("trace: run 1 fails with no guard", !cold.ok && cold.guardsFired.isEmpty(), cold.trace.toString());
+        int stops = 0;
+        for (com.hunar.agent.core.TraceEvent e : events) {
+            if (com.hunar.agent.core.TraceEvent.ACTION.equals(e.kind) && !e.ok) stops++;
+            check("trace: no guard row on a run with no guards", !com.hunar.agent.core.TraceEvent.GUARD.equals(e.kind), e.line());
+        }
+        eq("trace: run 1 records one stop", Integer.valueOf(1), Integer.valueOf(stops));
+
+        events.clear();
+        GuardPatch patch = HeuristicCompiler.compile("hide the keyboard, then type", cold.failure, v1);
+        SkillDoc v2 = new SkillDoc(patch.applyTo(v1.root, "g1"));
+        Interpreter.Outcome warm = new Interpreter().run(v2, slots(), new FakeUi(), collector);
+        check("trace: run 2 passes", warm.ok, warm.trace.toString());
+        boolean guardFired = false;
+        boolean guardFollowedByStop = false;
+        for (int i = 0; i < events.size(); i++) {
+            com.hunar.agent.core.TraceEvent e = events.get(i);
+            if (com.hunar.agent.core.TraceEvent.GUARD.equals(e.kind)) {
+                guardFired = true;
+                for (int j = i + 1; j < events.size(); j++) {
+                    com.hunar.agent.core.TraceEvent n = events.get(j);
+                    if (com.hunar.agent.core.TraceEvent.ACTION.equals(n.kind) && !n.ok) guardFollowedByStop = true;
+                }
+            }
+        }
+        check("trace: run 2 shows the guard firing", guardFired, "events=" + events.size());
+        check("trace: a guard that fired is never followed by a stopped step", !guardFollowedByStop, events.toString());
+    }
+
+    static void testSelfCorrect() {
+        // a skill whose recorded id no longer exists on this build of the app
+        Map<String, Object> root = DemoSeed.keepSkillV1();
+        List<Object> steps = Y.list(
+                Y.map("id", "s1", "action", "launch_app", "package", "com.google.android.keep"),
+                Y.map("id", "s2", "action", "tap", "selector", Y.map("view_id", "com.google.android.keep:id/gone", "text_fallback", "Take a note")),
+                Y.map("id", "s3", "action", "type", "value", "{{title}}",
+                        "selector", Y.map("view_id", "com.google.android.keep:id/also_gone")));
+        root.put("steps", steps);
+        root.put("completion_check", Y.list());
+        final java.util.List<com.hunar.agent.core.TraceEvent> events = new ArrayList<com.hunar.agent.core.TraceEvent>();
+        Interpreter.Listener collector = new Interpreter.Listener() {
+            public void trace(String line) { }
+            public boolean confirm(String prompt) { return true; }
+            public void onEvent(com.hunar.agent.core.TraceEvent e) { events.add(e); }
+        };
+        Interpreter.Outcome o = new Interpreter().run(new SkillDoc(root), slots(), new FakeUi(), collector);
+        check("self-correct: a stale id does not stop the run", o.ok, o.trace.toString());
+        boolean announced = false;
+        for (com.hunar.agent.core.TraceEvent e : events) {
+            if ("bound".equals(e.action) && e.detail != null && !e.detail.isEmpty()) announced = true;
+        }
+        check("self-correct: the thread is told how it found the field", announced, events.toString());
+    }
+
+    static byte[] gguf(String arch, int ftype) {
+        java.io.ByteArrayOutputStream o = new java.io.ByteArrayOutputStream();
+        try {
+            o.write(new byte[]{0x47, 0x47, 0x55, 0x46}); // "GGUF"
+            le32(o, 3);                                   // version
+            le64(o, 291);                                 // tensor count
+            le64(o, 2);                                   // kv count
+            leStr(o, "general.architecture");
+            le32(o, 8);                                   // string type
+            leStr(o, arch);
+            leStr(o, "general.file_type");
+            le32(o, 4);                                   // uint32 type
+            le32(o, ftype);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+        return o.toByteArray();
+    }
+
+    static void le32(java.io.ByteArrayOutputStream o, long v) {
+        o.write((int) (v & 0xff));
+        o.write((int) ((v >> 8) & 0xff));
+        o.write((int) ((v >> 16) & 0xff));
+        o.write((int) ((v >> 24) & 0xff));
+    }
+
+    static void le64(java.io.ByteArrayOutputStream o, long v) {
+        le32(o, v & 0xffffffffL);
+        le32(o, (v >>> 32) & 0xffffffffL);
+    }
+
+    static void leStr(java.io.ByteArrayOutputStream o, String s) {
+        try {
+            byte[] b = s.getBytes("UTF-8");
+            le64(o, b.length);
+            o.write(b);
+        } catch (Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    static void testGgufHeader() {
+        GgufHeader g = GgufHeader.parse(gguf("qwen35", 15));
+        check("gguf: parses a real header", g.ok, g.say);
+        eq("gguf: architecture from the header", "qwen35", g.architecture);
+        eq("gguf: quant from the header", "Q4_K_M", g.quant);
+        check("gguf: K quants are not native on the NPU", !g.nativeNpu(), g.quant);
+        GgufHeader q4 = GgufHeader.parse(gguf("qwen35", 2));
+        eq("gguf: Q4_0 recognised", "Q4_0", q4.quant);
+        check("gguf: Q4_0 is native on the NPU", q4.nativeNpu(), q4.quant);
+        GgufHeader bad = GgufHeader.parse("not a model at all".getBytes());
+        check("gguf: a non-model is rejected", !bad.ok, bad.say);
+        check("gguf: the rejection is a plain sentence", bad.say.endsWith(".") && !bad.say.contains("Exception"), bad.say);
+        GgufHeader shortFile = GgufHeader.parse(new byte[]{0x47, 0x47});
+        check("gguf: a truncated file is rejected, not thrown", !shortFile.ok, shortFile.say);
+    }
+
+    static void testEngineStatus() {
+        check("status: not attached is honest about what still works",
+                EngineStatus.line(EngineStatus.NOT_ATTACHED, null).contains("works without one"), "");
+        check("status: attached says it is unverified", EngineStatus.line(EngineStatus.ATTACHED, "qwen35 Q4_K_M").contains("Not verified"), "");
+        check("status: failed carries a plain reason",
+                EngineStatus.line(EngineStatus.FAILED, "the file is truncated").contains("truncated"), "");
+        check("status: only verified and loaded are usable",
+                !EngineStatus.usable(EngineStatus.ATTACHED) && EngineStatus.usable(EngineStatus.VERIFIED), "");
+    }
+
+    static void testFit() {
+        FitEstimate fits = FitEstimate.compute(2740, 670, 4096, 18, 8000, 700);
+        check("fit: a roomy phone fits", fits.fits, fits.say);
+        FitEstimate tight = FitEstimate.compute(2740, 670, 32768, 18, 4000, 700);
+        check("fit: a big context does not fit", !tight.fits, tight.say);
+        check("fit: the warning says what to do", tight.say.contains("Lower the context"), tight.say);
+    }
+
+    /** The hard rule: the deterministic path, guard replay and the ledger need no engine at all. */
+    static void testFastPathWithoutEngine() {
+        SkillDoc v1 = SkillDoc.parse(DemoSeed.keepSkillV1Yaml());
+        Interpreter.Outcome cold = new Interpreter().run(v1, slots(), new FakeUi(), new Silent());
+        GuardPatch patch = HeuristicCompiler.compile("hide the keyboard, then type", cold.failure, v1);
+        SkillDoc v2 = new SkillDoc(patch.applyTo(v1.root, "g1"));
+        FakeUi ui = new FakeUi();
+        Interpreter.Outcome warm = new Interpreter().run(v2, slots(), ui, new Silent());
+        check("no engine: guard replay still completes the job", warm.ok, warm.trace.toString());
+        check("no engine: the guard is what made it pass", warm.guardsFired.size() == 1, warm.guardsFired.toString());
+        List<Map<String, Object>> ledger = new ArrayList<Map<String, Object>>();
+        ledger.add(Y.map("type", "guard", "ts", Long.valueOf(1), "skill_id", v2.id(),
+                "failure_kind", FailureRecord.IME_OCCLUSION, "version", Integer.valueOf(2)));
+        RunRecord r = new RunRecord();
+        r.skillId = v2.id();
+        r.ok = true;
+        r.skillVersion = 2;
+        r.guardsFired.add("g1");
+        r.latencyMs = 900;
+        List<Map<String, Object>> runs = new ArrayList<Map<String, Object>>();
+        runs.add(r.toMap());
+        Metrics m = Metrics.compute(runs, ledger);
+        eq("no engine: metrics still count the run", Integer.valueOf(1), Integer.valueOf(m.runs));
+        eq("no engine: metrics still count the guard hit", Integer.valueOf(1), Integer.valueOf(m.guardHits));
+        SlowPathAgent.Result slow = new SlowPathAgent().explore("log a note", v2, slots(), new FakeUi(), null, new Silent());
+        check("no engine: the slow path says it needs a model, in words",
+                slow.failure.kind.equals(FailureRecord.NO_ENGINE) && slow.failure.message.contains("no inference engine"), slow.failure.message);
+    }
+
+    static void testStaleness() {
+        check("stale: same version is quiet", !Staleness.check("com.google.android.keep", 100, 100).warn, "");
+        check("stale: a newer app warns but runs", Staleness.check("com.google.android.keep", 100, 101).warn
+                && !Staleness.check("com.google.android.keep", 100, 101).block, "");
+        check("stale: an older app blocks", Staleness.check("com.google.android.keep", 100, 99).block, "");
+        check("stale: unknown tested version warns without blocking",
+                Staleness.check("com.google.android.keep", 0, 100).warn && !Staleness.check("com.google.android.keep", 0, 100).block, "");
+        check("stale: the sentence names the app and has no exception",
+                Staleness.check("com.google.android.keep", 100, 99).say.contains("keep")
+                        && !Staleness.check("com.google.android.keep", 100, 99).say.contains("Exception"), "");
+    }
+
+    static void testBinder() {
+        FakeUi ui = new FakeUi();
+        ui.appOpen = true;
+        ui.noteOpen = true;
+        PruneResult t = ui.snapshot();
+        ElementBinder.Binding byId = ElementBinder.bind(Selector.byViewId("com.google.android.keep:id/edit_note_text"), t, true, 0);
+        check("binder: exact id wins", byId.found() && byId.exact(), byId.how);
+        ElementBinder.Binding byText = ElementBinder.bind(Selector.byViewId("com.google.android.keep:id/wrong_id"), t, true, 0);
+        check("binder: a wrong id falls through to what is on screen", byText.found(), byText.how);
+        check("binder: it says how it found it", byText.note != null && !byText.note.isEmpty(), byText.note);
+        ElementBinder.Binding nothing = ElementBinder.bind(Selector.byText("no such button"), t, false, 0);
+        check("binder: an impossible match reports a plain miss", !nothing.found() && !nothing.note.isEmpty(), nothing.note);
+        PruneResult empty = new PruneResult();
+        ElementBinder.Binding none = ElementBinder.bind(Selector.byViewId("x"), empty, true, 0);
+        check("binder: empty screen never throws", !none.found(), "ok");
+    }
+
+    static void testKeyboardPlan() {
+        java.util.List<KeyboardPlan.Step> steps = KeyboardPlan.steps();
+        eq("keyboard: four strategies", Integer.valueOf(4), Integer.valueOf(steps.size()));
+        eq("keyboard: back first", KeyboardPlan.BACK, steps.get(0).strategy);
+        eq("keyboard: give up last", KeyboardPlan.GIVE_UP, steps.get(3).strategy);
+        eq("keyboard: back is verified by the keyboard being gone", Conditions.KEYBOARD_HIDDEN,
+                KeyboardPlan.verify(KeyboardPlan.BACK, null).name);
+        eq("keyboard: scrolling is verified by the field clearing the keyboard", Conditions.NODE_VISIBLE_ABOVE_IME,
+                KeyboardPlan.verify(KeyboardPlan.SCROLL_CLEAR, Selector.byViewId("a/b")).name);
+    }
+
+    static void testPreflight() {
+        java.util.List<Preflight.Check> bad = Preflight.modelChecks("armeabi-v7a", 8L * 1024 * 1024 * 1024, 2740L * 1024 * 1024, 4000, 2600);
+        check("preflight: 32-bit phone blocks the slow path", Preflight.blocked(bad), Preflight.summary(bad));
+        check("preflight: the sentence is plain", !Preflight.summary(bad).contains("Exception"), Preflight.summary(bad));
+        java.util.List<Preflight.Check> tight = Preflight.modelChecks("arm64-v8a", 1000L * 1024 * 1024, 2740L * 1024 * 1024, 8000, 2600);
+        check("preflight: not enough storage blocks", Preflight.blocked(tight), Preflight.summary(tight));
+        java.util.List<Preflight.Check> lowRam = Preflight.modelChecks("arm64-v8a", 8L * 1024 * 1024 * 1024, 2740L * 1024 * 1024, 1200, 2600);
+        check("preflight: low memory warns without blocking", !Preflight.blocked(lowRam), Preflight.summary(lowRam));
+        java.util.List<Preflight.Check> good = Preflight.modelChecks("arm64-v8a", 12L * 1024 * 1024 * 1024, 2740L * 1024 * 1024, 8000, 2600);
+        check("preflight: a good phone passes", !Preflight.blocked(good), Preflight.summary(good));
+    }
+
+    static void testDock() {
+        // note field low on a 2400 px screen: card must go to the top half
+        OverlayDock low = OverlayDock.compute(2400, 1480, 1620, 620, 16, 96);
+        eq("dock: target low -> card on top", Integer.valueOf(OverlayDock.TOP), Integer.valueOf(low.side));
+        check("dock: top half has room", low.fits, low.describe());
+        // field high on screen: card must go to the bottom half
+        OverlayDock high = OverlayDock.compute(2400, 300, 420, 620, 16, 96);
+        eq("dock: target high -> card at the bottom", Integer.valueOf(OverlayDock.BOTTOM), Integer.valueOf(high.side));
+        // both halves tight: pick the larger and say it is clamped
+        OverlayDock tight = OverlayDock.compute(1200, 500, 700, 900, 16, 96);
+        check("dock: tight screen reports the clamp", !tight.fits, tight.describe());
+        eq("dock: tight screen picks the larger half", Integer.valueOf(OverlayDock.BOTTOM), Integer.valueOf(tight.side));
+        check("dock: never returns a null side", low.side == OverlayDock.TOP || low.side == OverlayDock.BOTTOM, "");
+    }
+
+    static String diffText(List<Diff.Line> d) {
+        StringBuilder sb = new StringBuilder();
+        for (Diff.Line l : d) sb.append(l.op).append(l.text).append('\n');
+        return sb.toString();
+    }
+}

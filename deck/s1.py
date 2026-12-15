@@ -21,7 +21,7 @@ text(d,32,y+78,"4 steps  \u00b7  screen read 1 row",F(SANS,10.5),ICE)
 chip(d,W-32-tw(d,"passed",F(SANS,10.5))-16,y+76,"passed",GREEN,ICE,10.5,mono=False)
 y+=118
 text(d,18,y,"Hunar",F(SANSB,12.5),NAVY); y+=17
-y=para(d,18,y,"Running that again now. Same job, no model, nothing leaves the screen.",F(SANS,15),SLATE,324)
+y=para(d,18,y,"Running that again now. Same job, no model, nothing uploaded.",F(SANS,15),SLATE,324)
 cy=y+22
 d.rectangle([0,dp(cy),dp(W),dp(H)],fill=WHITE)
 d.line([(0,dp(cy)),(dp(W),dp(cy))],fill=HAIR,width=1)

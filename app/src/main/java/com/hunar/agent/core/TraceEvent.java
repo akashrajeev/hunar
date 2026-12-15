@@ -26,6 +26,12 @@ public final class TraceEvent {
     public String detail = "";
     public long ts = System.currentTimeMillis();
 
+    /** Run summary only: how the job was executed, so the view can show the contrast. */
+    public String path = "";
+    public boolean modelConsulted;
+    public int promptChars;
+    public int guardsFired;
+
     public TraceEvent() {}
 
     public TraceEvent(String kind, String stepId, String action, String target, String result, boolean ok, long latencyMs) {

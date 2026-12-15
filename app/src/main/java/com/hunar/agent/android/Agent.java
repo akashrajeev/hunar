@@ -279,6 +279,10 @@ public final class Agent {
                 summary.latencyMs = o.latencyMs();
                 summary.detail = String.valueOf(o.lastScreenRows);
                 summary.ok = o.ok;
+                summary.path = r.path;
+                summary.modelConsulted = r.llmLoaded || r.promptChars > 0;
+                summary.promptChars = r.promptChars;
+                summary.guardsFired = o.guardsFired.size();
                 thread.add(summary);
                 if (o.ok) {
                     com.hunar.agent.core.TraceEvent foot = new com.hunar.agent.core.TraceEvent();

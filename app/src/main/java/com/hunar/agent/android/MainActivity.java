@@ -175,7 +175,13 @@ public final class MainActivity extends Activity implements Agent.Observer {
     // ---------- skills ----------
     private void buildSkills() {
         List<String> ids = agent.repo.ids();
-        content.addView(sectionHeader("Skill library", ids.size() + " skill" + (ids.size() == 1 ? "" : "s")));
+        int shipped = 0, learned = 0;
+        for (String id : ids) {
+            if (agent.repo.current(id).isShipped()) shipped++;
+            else learned++;
+        }
+        content.addView(sectionHeader("Skill library", shipped + " shipped \u00b7 " + learned + " learned"));
+        content.addView(originNote(shipped, learned));
         for (final String id : ids) {
             content.addView(skillRow(id));
             content.addView(Ui.hairline(this));
@@ -232,12 +238,16 @@ public final class MainActivity extends Activity implements Agent.Observer {
         LinearLayout row = Ui.column(this);
         row.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
         LinearLayout top = Ui.row(this);
-        TextView name = Ui.mono(this, id, 13.5f, Tokens.NAVY);
-        top.addView(name, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(Ui.sans(this, skill.title(), 14f, Tokens.NAVY), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         top.addView(Ui.mono(this, "v" + skill.version(), 11.5f, Tokens.SLATE));
         row.addView(top);
         LinearLayout mid = Ui.row(this);
-        mid.addView(Ui.mono(this, skill.targetPkg(), 11f, Tokens.GRAY), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mid.addView(Ui.mono(this, skill.appLabel() + "  " + skill.targetPkg(), 11f, Tokens.GRAY),
+                Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        mid.addView(Ui.chip(this, skill.isShipped() ? "shipped" : "learned",
+                skill.isShipped() ? Tokens.SLATE : Tokens.ORANGE_DARK,
+                skill.isShipped() ? Tokens.SAND : Tokens.SAND, 0));
+        mid.addView(Ui.vspace(this, 6));
         mid.addView(Ui.chip(this, skill.guardCount() + (skill.guardCount() == 1 ? " guard" : " guards"),
                 Tokens.ORANGE_DARK, Tokens.SAND, 0));
         row.addView(Ui.vspace(this, 4));
@@ -255,6 +265,19 @@ public final class MainActivity extends Activity implements Agent.Observer {
             }
         });
         return row;
+    }
+
+    /** Says plainly where the library came from, so nothing reads as learned that was not. */
+    private View originNote(int shipped, int learned) {
+        LinearLayout box = Ui.column(this);
+        box.setPadding(Ui.dp(this, 16), Ui.dp(this, 2), Ui.dp(this, 16), Ui.dp(this, 10));
+        box.addView(Ui.sans(this,
+                shipped + " written by hand and shipped with the app. " + learned
+                        + (learned == 1 ? " learned from a correction on this phone." : " learned from corrections on this phone."),
+                12f, Tokens.SLATE));
+        box.addView(Ui.sans(this, "Both run through the same interpreter. A learned skill carries the failure that produced it.",
+                12f, Tokens.GRAY));
+        return box;
     }
 
     private String lastRunLine(String id) {

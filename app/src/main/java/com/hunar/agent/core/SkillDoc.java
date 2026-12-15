@@ -26,6 +26,26 @@ public final class SkillDoc {
 
     public void setVersion(int v) { root.put("version", Integer.valueOf(v)); }
 
+    public String title() {
+        String t = Y.str(root, "title", "");
+        if (!t.isEmpty()) return t;
+        String id = id();
+        return id.isEmpty() ? "untitled" : id.replace('_', ' ');
+    }
+
+    /** shipped: written by hand. learned: compiled from a correction the user gave. */
+    public String origin() { return Y.str(root, "origin", "learned"); }
+
+    public boolean isShipped() { return ShippedSkills.ORIGIN.equals(origin()); }
+
+    public String appLabel() {
+        String l = Y.str(root, "app_label", "");
+        if (!l.isEmpty()) return l;
+        String pkg = targetPkg();
+        int dot = pkg.lastIndexOf('.');
+        return dot > 0 && dot < pkg.length() - 1 ? pkg.substring(dot + 1) : pkg;
+    }
+
     public String targetPkg() { return Y.str(Y.map(root, "target_app"), "package", ""); }
 
     public long testedVersionCode() { return Json.l(Y.map(root, "target_app"), "tested_version_code", 0L); }

@@ -11,6 +11,9 @@ public final class DemoSeed {
     public static Map<String, Object> keepSkillV1() {
         return Y.map(
                 "skill_id", KEEP_ID,
+                "title", "Log an update to Keep",
+                "origin", ShippedSkills.ORIGIN,
+                "app_label", "Keep",
                 "version", Integer.valueOf(1),
                 "target_app", Y.map("package", "com.google.android.keep", "tested_version_code", Long.valueOf(52640120L)),
                 "triggers", Y.map(

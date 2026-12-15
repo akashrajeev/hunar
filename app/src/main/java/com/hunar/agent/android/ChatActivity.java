@@ -360,21 +360,56 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         return wrap;
     }
 
+    /** Which run this is, how it ran, and what it cost. The contrast is the point. */
+    private int runOrdinal(String runId) {
+        int n = 0;
+        String last = null;
+        for (TraceEvent e : agent.thread) {
+            if (e.runId == null || e.runId.isEmpty()) continue;
+            if (!e.runId.equals(last)) {
+                n++;
+                last = e.runId;
+                if (e.runId.equals(runId)) return n;
+            }
+        }
+        return n;
+    }
+
     private View summaryLine(final String runId, TraceEvent s, boolean open) {
-        LinearLayout card = Ui.row(this);
+        LinearLayout card = Ui.column(this);
         card.setBackground(Ui.bg(this, Tokens.WHITE, 0, 16));
         card.setElevation(Ui.dp(this, 1.5f));
-        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
-        card.addView(badge(s.stepId, false));
-        LinearLayout col = Ui.column(this);
-        col.setPadding(Ui.dp(this, 12), 0, 0, 0);
-        TextView n = Ui.sans(this, s.stepId + " steps", 15f, Tokens.NAVY);
+        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 13), Ui.dp(this, 14), Ui.dp(this, 13));
+
+        LinearLayout top = Ui.row(this);
+        TextView n = Ui.sans(this, "Run " + runOrdinal(runId), 15f, Tokens.NAVY);
         n.setTypeface(Typeface.DEFAULT_BOLD);
-        col.addView(n);
-        col.addView(Ui.sans(this, String.format(java.util.Locale.US, "%.1fs", s.latencyMs / 1000.0)
-                + " \u00b7 screen read " + s.detail + " rows", 12.5f, Tokens.GRAY));
-        card.addView(col, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        card.addView(Ui.sans(this, open ? "\u2303" : "\u2304", 13f, Tokens.GRAY));
+        top.addView(n, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(Ui.chip(this, s.modelConsulted ? "slow path \u00b7 model" : "replay \u00b7 no model",
+                s.modelConsulted ? Tokens.ORANGE_DARK : Tokens.NAVY,
+                s.modelConsulted ? Tokens.SAND : Tokens.ICE, 0));
+        card.addView(top);
+
+        card.addView(Ui.vspace(this, 8));
+        LinearLayout meta = Ui.row(this);
+        meta.addView(Ui.mono(this, s.modelConsulted ? s.promptChars + " chars to the model" : "0 tokens",
+                11.5f, Tokens.SLATE), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        meta.addView(Ui.mono(this, s.guardsFired + (s.guardsFired == 1 ? " guard" : " guards"),
+                11.5f, s.guardsFired > 0 ? Tokens.ORANGE_DARK : Tokens.GRAY));
+        card.addView(meta);
+
+        card.addView(Ui.vspace(this, 4));
+        LinearLayout foot = Ui.row(this);
+        foot.addView(Ui.mono(this, s.stepId + " steps  \u00b7  "
+                + String.format(java.util.Locale.US, "%.1fs", s.latencyMs / 1000.0)
+                + "  \u00b7  screen read " + s.detail + " rows", 11.5f, Tokens.GRAY),
+                Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        foot.addView(Ui.sans(this, s.ok ? "passed" : "stopped", 12.5f,
+                s.ok ? Tokens.GREEN : Tokens.RED));
+        foot.addView(Ui.vspace(this, 6));
+        foot.addView(Ui.sans(this, open ? "\u2303" : "\u2304", 13f, Tokens.GRAY));
+        card.addView(foot);
+
         card.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 if (expanded.contains(runId)) expanded.remove(runId);

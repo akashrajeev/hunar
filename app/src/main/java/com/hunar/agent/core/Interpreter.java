@@ -22,6 +22,9 @@ public final class Interpreter {
         boolean back();
         boolean scroll(PrunedNode node, boolean forward);
         boolean waitFor(Condition condition, int timeoutMs);
+
+        /** Opens a link in whatever handles it. A tree that cannot do this says so by returning false. */
+        default boolean openUrl(String url) { return false; }
     }
 
     public interface Listener {
@@ -281,6 +284,43 @@ public final class Interpreter {
             String value = SlotBinder.fill(a.value, slots);
             if (value == null) value = "";
             if (!ui.setText(p.node, value)) return new Err(FailureRecord.VERIFY_FAILED, id, "could not type into " + a.selector.describe());
+            return null;
+        }
+        if (ActionSpec.OPEN_URL.equals(act)) {
+            String url = SlotBinder.fill(a.value, slots);
+            if (url == null || url.trim().isEmpty()) return new Err(FailureRecord.UNKNOWN, id, "no address to open");
+            if (!ui.openUrl(url.trim())) return new Err(FailureRecord.TARGET_NOT_FOUND, id, "nothing on this phone would open " + url.trim());
+            return null;
+        }
+        if (ActionSpec.SCROLL_UNTIL.equals(act)) {
+            if (a.selector.isEmpty()) return new Err(FailureRecord.TARGET_NOT_FOUND, id, "scroll_until needs something to look for");
+            int tries = a.tries <= 0 ? 4 : a.tries;
+            for (int i = 0; i < tries; i++) {
+                PruneResult now = ui.snapshot();
+                PrunedNode hit = a.selector.pick(now);
+                if (hit != null && !hit.occluded) return null;
+                PrunedNode list = firstScrollable(now);
+                if (list == null) break;
+                ui.scroll(list, true);
+            }
+            PruneResult now = ui.snapshot();
+            PrunedNode hit = a.selector.pick(now);
+            if (hit != null && !hit.occluded) return null;
+            return new Err(FailureRecord.TARGET_NOT_FOUND, id, "scrolled " + tries + " times, " + a.selector.describe() + " never appeared");
+        }
+        if (ActionSpec.READ.equals(act)) {
+            String slot = a.value == null ? "" : a.value.trim();
+            if (slot.startsWith("{{")) slot = slot.substring(2);
+            if (slot.endsWith("}}")) slot = slot.substring(0, slot.length() - 2);
+            if (slot.isEmpty()) return new Err(FailureRecord.UNKNOWN, id, "read needs a slot to fill");
+            Pick p = bind(t, a.selector, id, false, -1, l);
+            if (p.err != null) return p.err;
+            String value = p.node.label();
+            if (value == null || value.trim().isEmpty()) return new Err(FailureRecord.VERIFY_FAILED, id, "that row had no words to read");
+            if (slots != null) slots.put(slot, value.trim());
+            TraceEvent note = new TraceEvent(TraceEvent.NOTE, id, "read", a.selector.describe(), slot, true, 0);
+            note.detail = "I read \"" + value.trim() + "\" into " + slot;
+            emit(l, note);
             return null;
         }
         if (ActionSpec.SCROLL.equals(act)) {

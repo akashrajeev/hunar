@@ -32,8 +32,21 @@ public final class ModelDownloader {
     public void cancel() { cancelled = true; }
 
     public void download(final String url, final File target, final String expectedSha, final Progress cb) {
+        download(url, target, expectedSha, 0, cb);
+    }
+
+    /**
+     * @param expectedBytes the pinned size, or 0 when unknown. A file that arrives at any other size
+     *                      is deleted, because a wrong or partial file must never reach the loader.
+     */
+    public void download(final String url, final File target, final String expectedSha, final long expectedBytes,
+                         final Progress cb) {
         new Thread(new Runnable() {
             public void run() {
+                if (expectedSha == null || expectedSha.trim().isEmpty()) {
+                    cb.onFailed("I will not download a file I cannot check, so nothing was saved.");
+                    return;
+                }
                 try {
                     long have = target.exists() ? target.length() : 0;
                     HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
@@ -75,6 +88,13 @@ public final class ModelDownloader {
                     in.close();
                     if (total > 0 && done < total) {
                         cb.onFailed("The download stopped early. Run it again and it will continue.");
+                        return;
+                    }
+                    if (expectedBytes > 0 && target.length() != expectedBytes) {
+                        long got = target.length();
+                        target.delete();
+                        cb.onFailed("The file came down at " + got + " bytes instead of " + expectedBytes
+                                + ", so I deleted it rather than run it.");
                         return;
                     }
                     cb.onDone(verify(target, expectedSha));

@@ -144,12 +144,15 @@ public final class ModelActivity extends Activity {
         }
 
         body.addView(gap(18));
-        body.addView(sectionTitle("Or download it once"));
-        body.addView(hint("Paste a direct link to a GGUF file. It resumes if it stops, and the hash is checked before anything is loaded."));
+        body.addView(sectionTitle("Or let Hunar fetch it"));
+        body.addView(hint("One tap, from the one source this build is pinned to. It resumes if it stops, and the file is checked against a checksum built into the app before anything is loaded. A file that does not match is deleted."));
         body.addView(gap(8));
+        final com.hunar.agent.core.ModelSpec pinned = com.hunar.agent.core.ModelSpec.primary();
         urlField = new android.widget.EditText(this);
-        urlField.setHint("https://.../Qwen3.5-4B-Q4_K_M.gguf");
-        urlField.setTextSize(13f);
+        urlField.setHint(pinned.url());
+        urlField.setText(pinned.url());
+        urlField.setFocusable(false);
+        urlField.setTextSize(11.5f);
         urlField.setSingleLine(true);
         urlField.setTextColor(Tokens.SLATE);
         urlField.setHintTextColor(Tokens.GRAY);
@@ -157,13 +160,21 @@ public final class ModelActivity extends Activity {
         urlField.setPadding(Ui.dp(this, 14), 0, Ui.dp(this, 14), 0);
         body.addView(urlField, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 48)));
         body.addView(gap(10));
-        TextView dl = pill("Download", false);
+        TextView dl = pill("Download " + pinned.label + " " + pinned.quant + " - " + pinned.sizeLabel(), false);
         dl.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 startDownload();
             }
         });
         body.addView(dl, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52)));
+        body.addView(gap(8));
+        TextView stop = pill("Stop the download", false);
+        stop.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (downloader != null) downloader.cancel();
+            }
+        });
+        body.addView(stop, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44)));
     }
 
     /** Whatever the screen shows is what the engine uses. */
@@ -175,20 +186,26 @@ public final class ModelActivity extends Activity {
         }
     }
 
+    private ModelDownloader downloader;
+
+    /** Pinned: the address, the size and the checksum all come from the build, never from the screen. */
     private void startDownload() {
-        String url = urlField == null ? "" : urlField.getText().toString().trim();
-        if (url.isEmpty()) {
-            footnote.setText("Paste a link first.");
+        final com.hunar.agent.core.ModelSpec spec = com.hunar.agent.core.ModelSpec.primary();
+        if (spec == null || !spec.pinned()) {
+            footnote.setText("This build has no pinned model file, so I will not download one.");
             return;
         }
         final java.io.File target = new java.io.File(store.dir(), "model.gguf");
-        footnote.setText("Starting the download.");
-        new ModelDownloader().download(url, target, null, new ModelDownloader.Progress() {
+        footnote.setText("Starting " + spec.label + " " + spec.quant + ", " + spec.sizeLabel() + ".");
+        downloader = new ModelDownloader();
+        downloader.download(spec.url(), target, spec.sha256, spec.sizeBytes, new ModelDownloader.Progress() {
             public void onProgress(final long done, final long total) {
                 runOnUiThread(new Runnable() {
                     public void run() {
+                        long all = total > 0 ? total : spec.sizeBytes;
+                        int pct = all > 0 ? (int) (100 * done / all) : 0;
                         footnote.setText("Downloading " + ModelStore.Preflight_gb(done) + " of "
-                                + (total > 0 ? ModelStore.Preflight_gb(total) : "?") + " GB");
+                                + ModelStore.Preflight_gb(all) + " GB  -  " + pct + "%");
                     }
                 });
             }

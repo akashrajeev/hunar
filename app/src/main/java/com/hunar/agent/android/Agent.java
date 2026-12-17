@@ -17,6 +17,7 @@ import com.hunar.agent.core.PruneResult;
 import com.hunar.agent.core.RunRecord;
 import com.hunar.agent.core.SkillDoc;
 import com.hunar.agent.core.SkillRouter;
+import com.hunar.agent.core.SkillPatch;
 import com.hunar.agent.core.SkillSynthesizer;
 import com.hunar.agent.core.SkillYaml;
 import com.hunar.agent.core.SlowPathAgent;
@@ -559,14 +560,14 @@ public final class Agent {
         io.execute(new Runnable() {
             public void run() {
                 status = "compiling";
-                statusDetail = "compiling guard";
+                statusDetail = "working out the change";
                 notifyObservers();
                 HunarAccessibilityService svc = HunarAccessibilityService.get();
                 SkillDoc skill = repo.current(activeSkillId);
                 FailureRecord failure = lastFailure == null
                         ? new FailureRecord(FailureRecord.UNKNOWN, "", "no recorded failure") : lastFailure;
                 PruneResult tree = svc == null ? null : svc.snapshot();
-                GuardPatch patch = null;
+                SkillPatch patch = null;
                 String source = "rule";
                 engineNote = "";
 
@@ -574,10 +575,12 @@ public final class Agent {
                     try {
                         engine.load();
                         String prompt = SlowPathAgent.buildPatchPrompt(failure, tree, fixText, skill);
-                        String reply = engine.engine().complete(prompt, 512);
+                        String reply = engine.engine().complete(prompt, 640);
                         Map<String, Object> parsed = Json.parseObjectLoose(reply);
-                        GuardPatch fromModel = GuardPatch.fromJson(parsed);
-                        List<String> problems = PatchValidator.problems(fromModel, skill);
+                        SkillPatch fromModel = SkillPatch.fromJson(parsed);
+                        List<String> problems = fromModel == null
+                                ? java.util.Collections.singletonList("empty patch")
+                                : fromModel.problems(skill);
                         if (problems.isEmpty()) {
                             patch = fromModel;
                             source = "model";
@@ -588,37 +591,45 @@ public final class Agent {
                         engineNote = "engine unavailable: " + e.getMessage();
                         Log.w(TAG, "compile via engine failed: " + e.getMessage());
                     } finally {
-                        // the model goes away the moment the guard is compiled
+                        // the model goes away the moment the change is worked out
                         engine.unload();
                     }
                 }
                 if (patch == null) {
-                    patch = HeuristicCompiler.compile(fixText, failure, skill);
+                    patch = SkillPatch.fromText(fixText, failure, skill);
                     source = patch.source;
                 }
+                List<String> problems = patch.problems(skill);
+                if (!problems.isEmpty()) {
+                    say("I could not turn that into a change I trust: " + problems.get(0) + ".");
+                    status = "paused";
+                    statusDetail = problems.get(0);
+                    notifyObservers();
+                    return;
+                }
 
-                String guardId = "g" + (skill.guardCount() + 1);
-                Map<String, Object> newRoot = patch.applyTo(skill.root, guardId);
+                Map<String, Object> newRoot = patch.applyTo(skill.root);
                 String yaml = SkillYaml.dump(newRoot);
-                repo.stagePending(activeSkillId, yaml, guardId, failure.kind, patch.whySummary, source);
+                repo.stagePending(activeSkillId, yaml, patch.label(), failure.kind, patch.why, source,
+                        SkillRepo.KIND_GUARD);
 
                 com.hunar.agent.core.TraceEvent staged = new com.hunar.agent.core.TraceEvent();
                 staged.kind = com.hunar.agent.core.TraceEvent.GUARD_STAGED;
-                staged.detail = stagedWhy;
-                staged.action = guardId;
+                staged.detail = patch.why;
+                staged.action = patch.label();
                 staged.result = source;
                 thread.add(staged);
-                stagedPreview = patch.diffPreview();
-                stagedWhy = patch.whySummary;
+                stagedPreview = patch.preview();
+                stagedWhy = patch.why;
                 stagedVersion = skill.version() + 1;
                 status = "staged";
-                statusDetail = "guard staged, waiting for one tap";
+                statusDetail = "a change is waiting for one tap";
                 if (svc != null && svc.overlay() != null) {
-                    svc.overlay().showApproval("Staged guard - v" + skill.version() + " to v" + stagedVersion,
+                    svc.overlay().showApproval("Staged change - v" + skill.version() + " to v" + stagedVersion,
                             stagedWhy, stagedPreview,
-                            source + " - " + guardId + " - " + (engine.isLoaded() ? "model loaded" : "0 MB LLM"),
+                            source + " - " + patch.label() + " - " + (engine.isLoaded() ? "model loaded" : "0 MB LLM"),
                             approveCallbacks(svc));
-                    svc.overlay().setPill("Hunar - approve guard");
+                    svc.overlay().setPill("Hunar - approve change");
                 }
                 notifyObservers();
             }

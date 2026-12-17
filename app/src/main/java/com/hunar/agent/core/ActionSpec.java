@@ -16,6 +16,12 @@ public final class ActionSpec {
     public static final String SEND = "send";
     public static final String PAY = "pay";
     public static final String DELETE = "delete";
+    /** Open a link, for the half of a job that lives in a browser or a payment page. */
+    public static final String OPEN_URL = "open_url";
+    /** Scroll until a named thing appears, instead of one blind scroll. */
+    public static final String SCROLL_UNTIL = "scroll_until";
+    /** Read what a row says into a slot, so a later step can compare or type it. */
+    public static final String READ = "read";
 
     public String action = "";
     public Selector selector = new Selector();
@@ -23,6 +29,8 @@ public final class ActionSpec {
     public String value;
     public String pkg;
     public int timeoutMs = 2000;
+    /** How many screens to scroll through before giving up. */
+    public int tries;
     public boolean forward = true;
     public boolean requiresConfirm;
 
@@ -35,6 +43,7 @@ public final class ActionSpec {
         a.value = Y.str(m, "value", null);
         a.pkg = Y.str(m, "package", null);
         a.timeoutMs = Y.i(m, "timeout_ms", 2000);
+        a.tries = Y.i(m, "tries", 4);
         a.forward = !"back".equals(Y.str(m, "direction", "forward"));
         a.requiresConfirm = Y.b(m, "requires_confirm", false);
         return a;
@@ -44,7 +53,8 @@ public final class ActionSpec {
         return TAP.equals(action) || TAP_TEXT.equals(action) || TYPE.equals(action) || LAUNCH_APP.equals(action)
                 || HIDE_KEYBOARD.equals(action) || RETRY_STEP.equals(action) || WAIT_FOR_NODE.equals(action)
                 || SCROLL.equals(action) || BACK.equals(action) || DISMISS_DIALOG.equals(action)
-                || SEND.equals(action) || PAY.equals(action) || DELETE.equals(action);
+                || SEND.equals(action) || PAY.equals(action) || DELETE.equals(action)
+                || OPEN_URL.equals(action) || SCROLL_UNTIL.equals(action) || READ.equals(action);
     }
 
     public Map<String, Object> toMap() {

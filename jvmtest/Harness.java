@@ -43,6 +43,8 @@ public final class Harness {
         testSettleCondition();
         testSynthesizeFromTrace();
         testRouter();
+        testSkillPatch();
+        testBookingPrimitives();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
@@ -1017,6 +1019,151 @@ public final class Harness {
         check("router: a tie is refused, not guessed", !m.confident() && m.skill != null && m.runnerUp != null,
                 m.skill == null ? "no match" : m.skill.id + " vs " + (m.runnerUp == null ? "-" : m.runnerUp.id)
                         + " " + m.score + "/" + m.runnerUpScore);
+    }
+
+    /** A correction can change the steps, not only decorate them. */
+    static void testSkillPatch() {
+        java.util.List<RecordedStep> trace = new java.util.ArrayList<RecordedStep>();
+        RecordedStep tap = RecordedStep.of(ActionSpec.TAP);
+        tap.text = "Search trains";
+        trace.add(tap);
+        RecordedStep type = RecordedStep.of(ActionSpec.TYPE);
+        type.hint = "From station";
+        type.fieldLabel = "From station";
+        type.value = "Ernakulam";
+        trace.add(type);
+        SkillSynthesizer.Result syn = SkillSynthesizer.fromTrace("book a train to Kochi", "com.example.rail",
+                "Rail", trace, "Ernakulam");
+        check("patch: the skill under test was built", syn.ok(), syn.problem);
+        if (!syn.ok()) return;
+        SkillDoc d = syn.skill;
+        FailureRecord f = new FailureRecord(FailureRecord.TARGET_NOT_FOUND, "s2", "cannot type into it");
+
+        SkillPatch rename = SkillPatch.fromText("the field is called \"To station\"", f, d);
+        eq("patch: a rename reads as a selector change", SkillPatch.SET_SELECTOR, rename.op);
+        check("patch: the rename validates", rename.problems(d).isEmpty(), rename.problems(d).toString());
+        Map<String, Object> afterRename = rename.applyTo(d.root);
+        SkillDoc renamed = new SkillDoc(afterRename);
+        eq("patch: the step now looks for the new words", "To station",
+                Y.str(Y.map(renamed.stepById("s2"), "selector"), "text", ""));
+        eq("patch: the version moved on", Integer.valueOf(d.version() + 1), Integer.valueOf(renamed.version()));
+
+        SkillPatch insert = SkillPatch.fromText("tap \"Search trains\" first", f, d);
+        eq("patch: a first tap reads as an inserted step", SkillPatch.INSERT_STEP, insert.op);
+        check("patch: the insert validates", insert.problems(d).isEmpty(), insert.problems(d).toString());
+        SkillDoc withInsert = new SkillDoc(insert.applyTo(d.root));
+        eq("patch: one step was added", Integer.valueOf(d.steps().size() + 1), Integer.valueOf(withInsert.steps().size()));
+        java.util.Set<String> ids = new java.util.HashSet<String>();
+        for (Map<String, Object> s : withInsert.steps()) ids.add(Y.str(s, "id", ""));
+        eq("patch: every step id is still unique", Integer.valueOf(withInsert.steps().size()), Integer.valueOf(ids.size()));
+
+        SkillPatch drop = SkillPatch.fromText("skip that", f, d);
+        eq("patch: a skip reads as a dropped step", SkillPatch.DROP_STEP, drop.op);
+        check("patch: the drop validates", drop.problems(d).isEmpty(), drop.problems(d).toString());
+        SkillDoc dropped = new SkillDoc(drop.applyTo(d.root));
+        eq("patch: one step was removed", Integer.valueOf(d.steps().size() - 1), Integer.valueOf(dropped.steps().size()));
+
+        SkillPatch keyboard = SkillPatch.fromText("hide the keyboard", f, d);
+        eq("patch: the old guard corrections still work", SkillPatch.GUARD, keyboard.op);
+
+        SkillDoc tiny = SkillSynthesizer.fromTrace("open it", "com.example.rail", "Rail",
+                java.util.Collections.singletonList(tap), "Search trains").skill;
+        SkillPatch tooSmall = SkillPatch.fromText("skip that", new FailureRecord(FailureRecord.TARGET_NOT_FOUND, "s2", ""), tiny);
+        check("patch: it will not leave a job with nothing in it", !tooSmall.problems(tiny).isEmpty(),
+                tooSmall.problems(tiny).toString());
+        SkillPatch noStep = SkillPatch.of(SkillPatch.DROP_STEP, "nope", null, "why");
+        check("patch: it will not change a step that is not there", !noStep.problems(d).isEmpty(),
+                noStep.problems(d).toString());
+        SkillPatch noWords = SkillPatch.of(SkillPatch.SET_SELECTOR, "s2", "  ", "why");
+        check("patch: it will not look for nothing", !noWords.problems(d).isEmpty(), noWords.problems(d).toString());
+    }
+
+    /** A list that needs scrolling, a row whose words matter, and a value typed from it. */
+    static final class ListUi implements Interpreter.Ui {
+        int scrolls = 0;
+        String typed = "";
+        final java.util.List<String> rows = new java.util.ArrayList<String>();
+
+        ListUi() {
+            rows.add("06:00 Kottayam");
+            rows.add("06:15 Ernakulam");
+            rows.add("07:40 Thrissur");
+            rows.add("09:05 Palakkad");
+            rows.add("11:20 Coimbatore");
+            rows.add("14:00 Salem");
+        }
+
+        public PruneResult snapshot() {
+            PruneResult t = new PruneResult();
+            t.pkg = "com.example.rail";
+            t.settled = true;
+            PrunedNode list = new PrunedNode();
+            list.idx = 1; list.role = "LIST"; list.viewId = "com.example.rail:id/trains";
+            list.scrollable = true; list.enabled = true;
+            list.x1 = 0; list.y1 = 200; list.x2 = 1000; list.y2 = 1600;
+            t.nodes.add(list);
+            PrunedNode field = new PrunedNode();
+            field.idx = 2; field.role = "EDIT"; field.hint = "Note"; field.editable = true; field.enabled = true;
+            field.x1 = 20; field.y1 = 1650; field.x2 = 900; field.y2 = 1750;
+            t.nodes.add(field);
+            for (int i = scrolls; i < Math.min(rows.size(), scrolls + 2); i++) {
+                PrunedNode n = new PrunedNode();
+                n.idx = t.nodes.size() + 1; n.role = "TXT"; n.text = rows.get(i);
+                n.x1 = 20; n.y1 = 300 + 200 * (i - scrolls); n.x2 = 900; n.y2 = 420 + 200 * (i - scrolls);
+                n.enabled = true;
+                t.nodes.add(n);
+            }
+            return t;
+        }
+
+        public boolean launchApp(String pkg) { return true; }
+        public boolean tap(PrunedNode n) { return true; }
+        public boolean tapText(String s) { return true; }
+        public boolean setText(PrunedNode n, String s) { typed = s; return true; }
+        public boolean hideKeyboard() { return true; }
+        public boolean back() { return true; }
+        public boolean scroll(PrunedNode n, boolean forward) { scrolls++; return true; }
+        public boolean waitFor(Condition c, int ms) { return Conditions.eval(c, snapshot()); }
+        public boolean openUrl(String url) { return true; }
+    }
+
+    static void testBookingPrimitives() {
+        Map<String, Object> root = Y.map(
+                "skill_id", "read_a_fare", "title", "Read the fare", "origin", "learned", "version", Integer.valueOf(1),
+                "target_app", Y.map("package", "com.example.rail", "tested_version_code", Long.valueOf(0)),
+                "slots", Y.map("departs", Y.map("type", "text", "required", Boolean.FALSE)),
+                "steps", Y.list(
+                        Y.map("id", "s1", "action", "launch_app", "package", "com.example.rail",
+                                "wait_for", Y.map("condition", "idle", "timeout_ms", Integer.valueOf(1000))),
+                        Y.map("id", "s2", "action", "scroll_until",
+                                "selector", Y.map("text", "07:40 Thrissur"), "tries", Integer.valueOf(4)),
+                        Y.map("id", "s3", "action", "read",
+                                "selector", Y.map("text", "07:40 Thrissur"), "value", "{{departs}}"),
+                        Y.map("id", "s4", "action", "type",
+                                "selector", Y.map("hint", "Note"), "value", "{{departs}}")),
+                "guards", Y.list(),
+                "completion_check", Y.list(Y.map("condition", "text_present", "value", "07:40 Thrissur",
+                        "timeout_ms", Integer.valueOf(1000))),
+                "on_fail", Y.map("action", "halt_notify_and_rollback", "fallback_version", Integer.valueOf(0)));
+        SkillDoc d = new SkillDoc(root);
+        check("primitives: the skill is valid to the same checks", SkillSynthesizer.problems(d).isEmpty(),
+                SkillSynthesizer.problems(d).toString());
+
+        ListUi ui = new ListUi();
+        Map<String, String> slots = new java.util.HashMap<String, String>();
+        Interpreter.Outcome o = new Interpreter().run(d, slots, ui, new Silent());
+        check("primitives: scroll_until finds a row that is two screens down", o.ok, o.trace.toString());
+        eq("primitives: it scrolled exactly as far as it needed", Integer.valueOf(1), Integer.valueOf(ui.scrolls));
+        eq("primitives: the row's words were read into the slot", "07:40 Thrissur", slots.get("departs"));
+        eq("primitives: the value that was read is what got typed", "07:40 Thrissur", ui.typed);
+
+        ListUi missUi = new ListUi();
+        missUi.rows.clear();
+        missUi.rows.add("06:00 Kottayam");
+        Interpreter.Outcome miss = new Interpreter().run(d, new java.util.HashMap<String, String>(), missUi, new Silent());
+        check("primitives: a row that never appears stops the run", !miss.ok, miss.trace.toString());
+        check("primitives: and says what it looked for in plain words",
+                miss.failureMessage != null && miss.failureMessage.contains("never appeared"), String.valueOf(miss.failureMessage));
     }
 
 }

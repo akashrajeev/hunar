@@ -202,6 +202,14 @@ public final class Interpreter {
         if (e != null) return e;
         Condition wf = Condition.from(Y.map(step, "wait_for"));
         if (!wf.name.isEmpty() && !ui.waitFor(wf, wf.timeoutMs)) {
+            if (Conditions.advisory(wf.name)) {
+                // The screen was still moving when the wait ran out. The step itself already ran, so
+                // this is worth one plain line in the thread and not worth stopping the job for.
+                TraceEvent note = new TraceEvent(TraceEvent.NOTE, stepId, "settle", wf.describe(), "still moving", true, 0);
+                note.detail = "the screen was still moving after that step, so I went on";
+                emit(l, note);
+                return null;
+            }
             return new Err(FailureRecord.VERIFY_FAILED, stepId, "wait_for did not pass: " + wf.describe());
         }
         return null;

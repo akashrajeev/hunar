@@ -586,18 +586,19 @@ public final class Agent {
 
     /** Plain words, never system phrasing. This is the voice that carries the product. */
     static String spokenSuccess(SkillDoc skill) {
-        String job = skill.id().replace('_', ' ');
-        return "Done. I finished the note in Keep and saved it.";
+        String app = skill == null ? "" : skill.appLabel();
+        if (app == null || app.trim().isEmpty()) return "Done. That finished without stopping.";
+        return "Done. I finished that in " + app.trim() + ".";
     }
 
     static String spokenFailure(FailureRecord f) {
         if (f == null) return "I stopped before touching anything else.";
         if (FailureRecord.IME_OCCLUSION.equals(f.kind)) {
-            return "I stopped at the note field. The keyboard is covering it, so I did not tap through it.";
+            return "I stopped at the field I was about to use. The keyboard is covering it, so I did not tap through it.";
         }
         if (FailureRecord.DIALOG_BLOCKING.equals(f.kind)) {
             String d = f.dialogText == null ? "A dialog" : "\"" + f.dialogText + "\"";
-            return "I stopped at the note field. " + d + " was in the way, and I would rather stop than tap something I did not expect.";
+            return "I stopped at the field I was about to use. " + d + " was in the way, and I would rather stop than tap something I did not expect.";
         }
         if (FailureRecord.AMBIGUOUS_MATCH.equals(f.kind)) {
             return "I stopped because two things on screen looked like the target. I will not guess between them.";

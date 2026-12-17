@@ -11,13 +11,25 @@ public final class Conditions {
     public static final String DIALOG_DISMISSED = "dialog_dismissed";
     public static final String KEYBOARD_HIDDEN = "keyboard_hidden";
     public static final String APP_IN_FOREGROUND = "app_in_foreground";
+    /** The screen has stopped moving: no window event for a short quiet window. */
+    public static final String IDLE = "idle";
 
     private Conditions() {}
 
     public static boolean known(String name) {
         return IME_COVERS_TARGET.equals(name) || NODE_VISIBLE_ABOVE_IME.equals(name) || NODE_VISIBLE.equals(name)
                 || VIEW_ID_PRESENT.equals(name) || TEXT_PRESENT.equals(name) || DIALOG_TEXT_PRESENT.equals(name)
-                || DIALOG_DISMISSED.equals(name) || KEYBOARD_HIDDEN.equals(name) || APP_IN_FOREGROUND.equals(name);
+                || DIALOG_DISMISSED.equals(name) || KEYBOARD_HIDDEN.equals(name) || APP_IN_FOREGROUND.equals(name)
+                || IDLE.equals(name);
+    }
+
+    /**
+     * A condition whose timeout is not a failure. Settling is best effort: if the screen keeps
+     * moving we go on and say so, because the step itself already ran. Element conditions are not
+     * advisory and still stop the run when they time out.
+     */
+    public static boolean advisory(String name) {
+        return IDLE.equals(name);
     }
 
     public static boolean eval(Condition c, PruneResult t) {
@@ -70,6 +82,7 @@ public final class Conditions {
             String want = c.value != null ? c.value : c.selector.text;
             return want != null && t.pkg != null && (t.pkg.equals(want) || t.pkg.startsWith(want));
         }
+        if (IDLE.equals(n)) return t.settled;
         return false;
     }
 

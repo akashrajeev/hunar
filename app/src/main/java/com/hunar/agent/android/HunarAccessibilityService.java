@@ -23,11 +23,14 @@ import java.util.List;
 /** Zero-root hands: reads the real view tree, dispatches taps and text, watches for the keyboard. */
 public final class HunarAccessibilityService extends AccessibilityService {
     private static final String TAG = "HunarA11y";
+    /** How long the window has to stay silent before we call the screen settled. */
+    public static final long QUIET_MS = 120;
     private static HunarAccessibilityService instance;
     private final Object lock = new Object();
     private final Handler main = new Handler(Looper.getMainLooper());
     private OverlayController overlay;
     private String lastPackage = "";
+    private volatile long lastEventAt = SystemClock.uptimeMillis();
 
     public static HunarAccessibilityService get() { return instance; }
 
@@ -52,6 +55,7 @@ public final class HunarAccessibilityService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
+        lastEventAt = SystemClock.uptimeMillis();
         CharSequence p = event.getPackageName();
         if (p != null) lastPackage = p.toString();
         if (overlay != null) overlay.onForegroundPackage(lastPackage);
@@ -123,6 +127,10 @@ public final class HunarAccessibilityService extends AccessibilityService {
         } catch (RuntimeException e) {
             Log.w(TAG, "dialog read failed: " + e.getMessage());
         }
+        // The settle condition is answered here, not by a sleep: how long has the window been silent.
+        long quiet = SystemClock.uptimeMillis() - lastEventAt;
+        pr.quietMs = quiet;
+        pr.settled = quiet >= QUIET_MS;
         return pr;
     }
 

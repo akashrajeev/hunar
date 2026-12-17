@@ -13,6 +13,11 @@ public final class PruneResult {
     public int imeTopY;
     public boolean truncated;
     public long tookMs;
+    /** True when no window event arrived for the quiet window before this read. Default true for
+     *  callers that hand-build a tree (the harness, a fixture screen). */
+    public boolean settled = true;
+    /** How long the screen had been quiet when this read was taken, for the trace line. */
+    public long quietMs;
 
     public int prunedCount() { return nodes.size(); }
 

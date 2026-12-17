@@ -39,6 +39,8 @@ public final class Harness {
         testFit();
         testFastPathWithoutEngine();
         testShippedSkills();
+        testShippedSkillsRun();
+        testSettleCondition();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
@@ -653,6 +655,161 @@ public final class Harness {
         check("shipped: every skill has a completion check", allComplete, "");
         check("shipped: every skill is tagged shipped", allShipped, "");
         check("shipped: all round-trip through YAML", roundTrips, "");
+
+        // Every condition and action a shipped skill names has to exist in the runner. This is the
+        // check that would have caught "idle" before a phone did.
+        java.util.Set<String> badConditions = new java.util.TreeSet<String>();
+        java.util.Set<String> badActions = new java.util.TreeSet<String>();
+        for (Map<String, Object> raw : all) {
+            SkillDoc d = new SkillDoc(raw);
+            collectBad(d, badConditions, badActions);
+        }
+        collectBad(new SkillDoc(DemoSeed.keepSkillV1()), badConditions, badActions);
+        check("shipped: every condition named is known to the runner", badConditions.isEmpty(), badConditions.toString());
+        check("shipped: every action named is known to the runner", badActions.isEmpty(), badActions.toString());
+    }
+
+    static void collectBad(SkillDoc d, java.util.Set<String> badConditions, java.util.Set<String> badActions) {
+        for (Map<String, Object> step : d.steps()) {
+            String act = Y.str(step, "action", "");
+            if (!ActionSpec.known(act)) badActions.add(d.id() + ":" + act);
+            Map<String, Object> wf = Y.map(step, "wait_for");
+            String c = Y.str(wf, "condition", "");
+            if (!c.isEmpty() && !Conditions.known(c)) badConditions.add(d.id() + ":" + c);
+        }
+        for (Map<String, Object> c : d.completion()) {
+            String name = Y.str(c, "condition", "");
+            if (!name.isEmpty() && !Conditions.known(name)) badConditions.add(d.id() + ":done:" + name);
+        }
+        for (Map<String, Object> g : d.guards()) {
+            String when = Y.str(Y.map(g, "when"), "condition", "");
+            if (!when.isEmpty() && !Conditions.known(when)) badConditions.add(d.id() + ":when:" + when);
+            String verify = Y.str(Y.map(g, "verify"), "condition", "");
+            if (!verify.isEmpty() && !Conditions.known(verify)) badConditions.add(d.id() + ":verify:" + verify);
+            for (Map<String, Object> a : Y.maps(g, "do")) {
+                String act = Y.str(a, "action", "");
+                if (!ActionSpec.known(act)) badActions.add(d.id() + ":guard:" + act);
+            }
+        }
+    }
+
+    /**
+     * Runs every shipped skill to its completion check on a fixture screen that carries every string
+     * the skill mentions. Not a device: it proves the steps, conditions and completion checks are
+     * coherent, which is what a shipped definition can be checked for without hardware.
+     */
+    static void testShippedSkillsRun() {
+        List<Map<String, Object>> all = ShippedSkills.all();
+        int passed = 0;
+        StringBuilder failures = new StringBuilder();
+        for (Map<String, Object> raw : all) {
+            SkillDoc d = new SkillDoc(raw);
+            FixtureUi ui = new FixtureUi(fixtureScreen(d));
+            Interpreter.Outcome o = new Interpreter().run(d, new java.util.HashMap<String, String>(), ui, new Silent());
+            if (o.ok) passed++;
+            else failures.append(d.id()).append(':').append(o.failureKind).append(' ').append(o.failureMessage).append("; ");
+        }
+        eq("shipped: every skill runs to its completion check", Integer.valueOf(all.size()), Integer.valueOf(passed));
+        check("shipped: no skill stopped on the fixture screen", failures.length() == 0, failures.toString());
+    }
+
+    /** A screen holding every string and id a skill refers to, settled, with taps that work. */
+    static PruneResult fixtureScreen(SkillDoc d) {
+        PruneResult t = new PruneResult();
+        t.pkg = d.targetPkg();
+        t.settled = true;
+        t.quietMs = 500;
+        java.util.Set<String> wanted = new java.util.LinkedHashSet<String>();
+        for (Map<String, Object> s : d.steps()) {
+            Selector sel = Selector.from(Y.map(s, "selector"));
+            if (sel.text != null) wanted.add(sel.text);
+            if (sel.textFallback != null) wanted.add(sel.textFallback);
+            if (sel.desc != null) wanted.add(sel.desc);
+            String v = Y.str(s, "value", null);
+            if (v != null && !v.contains("{{")) wanted.add(v);
+            String wfv = Y.str(Y.map(s, "wait_for"), "value", null);
+            if (wfv != null) wanted.add(wfv);
+        }
+        for (Map<String, Object> c : d.completion()) {
+            String v = Y.str(c, "value", null);
+            if (v != null && !v.contains("{{")) wanted.add(v);
+        }
+        int i = 1;
+        for (String w : wanted) {
+            PrunedNode n = new PrunedNode();
+            n.idx = i;
+            n.role = "BTN";
+            n.text = w;
+            n.viewId = "fixture:id/" + w.replaceAll("[^A-Za-z0-9]", "_");
+            n.clickable = true;
+            n.editable = true;
+            n.enabled = true;
+            n.x1 = 20; n.y1 = 90 * i; n.x2 = 900; n.y2 = 90 * i + 80;
+            t.nodes.add(n);
+            i++;
+        }
+        PrunedNode list = new PrunedNode();
+        list.idx = i;
+        list.role = "LIST";
+        list.viewId = "fixture:id/list";
+        list.scrollable = true;
+        list.enabled = true;
+        list.x1 = 0; list.y1 = 0; list.x2 = 1000; list.y2 = 1800;
+        t.nodes.add(list);
+        return t;
+    }
+
+    static final class FixtureUi implements Interpreter.Ui {
+        final PruneResult t;
+        FixtureUi(PruneResult t) { this.t = t; }
+        public PruneResult snapshot() { return t; }
+        public boolean launchApp(String pkg) { return true; }
+        public boolean tap(PrunedNode n) { return n != null; }
+        public boolean tapText(String s) { return true; }
+        public boolean setText(PrunedNode n, String s) {
+            if (s == null || s.isEmpty()) return true;
+            for (PrunedNode e : t.nodes) if (s.equals(e.text)) return true;
+            PrunedNode typed = new PrunedNode();
+            typed.idx = t.nodes.size() + 1;
+            typed.role = "TXT";
+            typed.text = s;
+            typed.enabled = true;
+            typed.x1 = 20; typed.y1 = 10; typed.x2 = 900; typed.y2 = 80;
+            t.nodes.add(typed);
+            return true;
+        }
+        public boolean hideKeyboard() { return true; }
+        public boolean back() { return true; }
+        public boolean scroll(PrunedNode n, boolean f) { return true; }
+        public boolean waitFor(Condition c, int ms) { return Conditions.eval(c, t); }
+    }
+
+    /**
+     * Settling is a condition, not a sleep: a screen that is still moving must not fail the step that
+     * just ran, and a settled screen must satisfy the condition immediately.
+     */
+    static void testSettleCondition() {
+        check("settle: idle is a condition the runner knows", Conditions.known(Conditions.IDLE), Conditions.IDLE);
+        check("settle: idle is advisory, element conditions are not",
+                Conditions.advisory(Conditions.IDLE) && !Conditions.advisory(Conditions.NODE_VISIBLE), "");
+
+        SkillDoc d = SkillDoc.parse(DemoSeed.keepSkillV1Yaml());
+        SkillDoc settledSkill = SkillDoc.parse(d.toYaml());
+        List<Object> steps = new ArrayList<Object>(Y.list(settledSkill.root, "steps"));
+        Map<String, Object> s2 = Json.asMap(steps.get(1));
+        s2.put("wait_for", Y.map("condition", "idle", "timeout_ms", Integer.valueOf(300)));
+        steps.set(1, s2);
+        settledSkill.root.put("steps", steps);
+
+        PruneResult moving = fixtureScreen(settledSkill);
+        moving.settled = false;
+        Interpreter.Outcome busy = new Interpreter().run(settledSkill, slots(), new FixtureUi(moving), new Silent());
+        check("settle: a screen that never settles does not fail the step", busy.ok, busy.trace.toString());
+
+        PruneResult calm = fixtureScreen(settledSkill);
+        calm.settled = true;
+        Interpreter.Outcome quiet = new Interpreter().run(settledSkill, slots(), new FixtureUi(calm), new Silent());
+        check("settle: a settled screen passes at once", quiet.ok, quiet.trace.toString());
     }
 
     static String diffText(List<Diff.Line> d) {

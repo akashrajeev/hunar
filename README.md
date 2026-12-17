@@ -28,7 +28,7 @@ and that the correction a person gives once is the most valuable data in the sys
 ```
 app/src/main/java/com/hunar/agent/core/      pure logic, no Android imports, JVM-tested
 app/src/main/java/com/hunar/agent/android/   Android layer: service, overlay, screens, storage, engine
-jvmtest/Harness.java                         130 checks over the core, runs on a desktop JVM
+jvmtest/Harness.java                         138 checks over the core, runs on a desktop JVM
 tools/build.sh                               the build (Gradle)
 tools/verify-apk.sh                          fails if any component named in the manifest is absent from the dex
 tools/sdk-setup.sh                           SDK packages the build needs
@@ -157,7 +157,7 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 
 ## 8. What does not work yet, stated plainly
 
-- **No device has run this.** Not one run on hardware. Everything above is code plus 130 JVM checks
+- **No device has run this.** Not one run on hardware. Everything above is code plus 138 JVM checks
   over the pure logic. The Android layer, the JNI load, the NPU path and the vision encoder have
   never executed.
 - **llama-bro has never loaded a model here.** The adapter compiles against the real API and the
@@ -167,8 +167,9 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
   is its own project.
 - **The loopback adapter needs you** to run `llama-server` yourself.
 - **25 skills ship as definitions**, 24 in the shipped library plus the seeded Keep demo. None has
-  run on a device; the only executions are the harness traces over the Keep skill. Cross-app
-  chaining, notification triggers into a skill run and a benchmark suite are not built.
+  run on a device. The harness executes all 24 against a fixture screen and the Keep skill against a
+  fake phone, which proves the steps, conditions and completion checks are coherent and proves
+  nothing about a real app. Cross-app chaining and a benchmark suite are not built.
 - **The second app is unverified.** Its selectors are text ("Battery", "Battery Saver"), resolved at
   runtime, so they should survive a different Settings build - but that has not been tried.
 
@@ -206,6 +207,6 @@ Application class, so it crashed on launch before drawing anything. Fixed in thi
 - One accent colour (burnt orange) for the primary action and the guard moment; everything else navy
   and a neutral ramp. Dark theme derives from a single token table, never inverted.
 - Rows, not cards. 20dp cards, 18dp bubbles, 16dp buttons, fully rounded pills.
-- Copy is conversational everywhere, including failures and empty states. "I stopped at the note
-  field. The keyboard is covering it, so I did not tap through it."
+- Copy is conversational everywhere, including failures and empty states. "I stopped at the field I
+  was about to use. The keyboard is covering it, so I did not tap through it."
 - No fixed sleeps anywhere in the runner or the overlay. Waits are event-driven with timeouts.

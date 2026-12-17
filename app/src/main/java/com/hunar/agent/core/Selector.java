@@ -38,6 +38,18 @@ public final class Selector {
         return s;
     }
 
+    public static Selector byDesc(String desc) {
+        Selector s = new Selector();
+        s.desc = desc;
+        return s;
+    }
+
+    public static Selector byHint(String hint) {
+        Selector s = new Selector();
+        s.hint = hint;
+        return s;
+    }
+
     public boolean isEmpty() {
         return viewId == null && text == null && textFallback == null && desc == null && hint == null;
     }

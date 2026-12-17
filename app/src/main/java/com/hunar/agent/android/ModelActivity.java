@@ -183,6 +183,10 @@ public final class ModelActivity extends Activity {
         if (store.hasModel()) {
             a.engine.setModelPath(store.modelPath());
             a.engine.setKind(EngineManager.K_LLAMABRO);
+        } else if (EngineManager.K_LLAMABRO.equals(a.engine.kind())) {
+            // The model was removed: do not leave the slow path pointing at a file that is gone.
+            a.engine.setModelPath("");
+            a.engine.setKind(EngineManager.K_STUB);
         }
     }
 

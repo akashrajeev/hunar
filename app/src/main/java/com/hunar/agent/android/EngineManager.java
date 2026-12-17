@@ -50,7 +50,12 @@ public final class EngineManager {
         if (K_LITERT.equals(k)) return new LiteRtLmEngineSlot();
         if (K_LLAMABRO.equals(k)) {
             ModelStore ms = new ModelStore(ctx);
-            LlamaBroEngine e = new LlamaBroEngine(ctx, modelPath(), ms.mmprojPath());
+            // The model screen stores the attached file under ModelStore; the engine screen's
+            // "gguf path" field is only an override for the loopback adapter. Fall back to the
+            // attached model so choosing llama-bro never points the loader at an empty path.
+            String path = modelPath();
+            if (path == null || path.trim().isEmpty() || !new java.io.File(path).isFile()) path = ms.modelPath();
+            LlamaBroEngine e = new LlamaBroEngine(ctx, path, ms.mmprojPath());
             e.setBackend(ms.backend().toLowerCase());
             e.setContextTokens(ms.context());
             e.setThreads(ms.threads());

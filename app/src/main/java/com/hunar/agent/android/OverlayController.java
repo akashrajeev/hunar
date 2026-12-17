@@ -52,11 +52,39 @@ public final class OverlayController {
     private boolean suspendedByDialog;
     private EditText fixField;
     private TextView micState;
+    private boolean keepScreenOn;
 
     public OverlayController(HunarAccessibilityService svc) {
         this.svc = svc;
         this.wm = (WindowManager) svc.getSystemService(Context.WINDOW_SERVICE);
         this.prefs = svc.getSharedPreferences("hunar", Context.MODE_PRIVATE);
+    }
+
+    /**
+     * Keeps the display awake while a run is executing (and clears it once idle), so an overnight
+     * test or a live demo never locks mid-task. The flag rides on the overlay windows, which stay
+     * on screen while another app is being driven.
+     */
+    public void setKeepScreenOn(final boolean on) {
+        keepScreenOn = on;
+        main.post(new Runnable() {
+            public void run() {
+                View[] views = new View[]{pill, banner, card};
+                for (View v : views) {
+                    if (v == null) continue;
+                    ViewGroup.LayoutParams raw = v.getLayoutParams();
+                    if (!(raw instanceof WindowManager.LayoutParams)) continue;
+                    WindowManager.LayoutParams p = (WindowManager.LayoutParams) raw;
+                    if (on) p.flags |= WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                    else p.flags &= ~WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON;
+                    try {
+                        wm.updateViewLayout(v, p);
+                    } catch (RuntimeException ignored) {
+                        // window already gone
+                    }
+                }
+            }
+        });
     }
 
     /**
@@ -75,7 +103,7 @@ public final class OverlayController {
         p.type = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
         p.format = PixelFormat.TRANSLUCENT;
         p.gravity = gravity;
-        p.flags = flags;
+        p.flags = flags | (keepScreenOn ? WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : 0);
         p.width = WindowManager.LayoutParams.WRAP_CONTENT;
         p.height = WindowManager.LayoutParams.WRAP_CONTENT;
         return p;

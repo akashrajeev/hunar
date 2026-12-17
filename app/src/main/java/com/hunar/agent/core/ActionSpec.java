@@ -22,6 +22,10 @@ public final class ActionSpec {
     public static final String SCROLL_UNTIL = "scroll_until";
     /** Read what a row says into a slot, so a later step can compare or type it. */
     public static final String READ = "read";
+    /** Go to the launcher home screen, so the next launch starts from a clean state. */
+    public static final String HOME = "home";
+    /** Event-driven pause: wait until the screen settles (or a named thing appears). */
+    public static final String WAIT = "wait";
 
     public String action = "";
     public Selector selector = new Selector();
@@ -54,7 +58,8 @@ public final class ActionSpec {
                 || HIDE_KEYBOARD.equals(action) || RETRY_STEP.equals(action) || WAIT_FOR_NODE.equals(action)
                 || SCROLL.equals(action) || BACK.equals(action) || DISMISS_DIALOG.equals(action)
                 || SEND.equals(action) || PAY.equals(action) || DELETE.equals(action)
-                || OPEN_URL.equals(action) || SCROLL_UNTIL.equals(action) || READ.equals(action);
+                || OPEN_URL.equals(action) || SCROLL_UNTIL.equals(action) || READ.equals(action)
+                || HOME.equals(action) || WAIT.equals(action);
     }
 
     public Map<String, Object> toMap() {

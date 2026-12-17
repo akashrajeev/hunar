@@ -15,6 +15,7 @@ import com.hunar.agent.core.Metrics;
 import com.hunar.agent.core.PatchValidator;
 import com.hunar.agent.core.PruneResult;
 import com.hunar.agent.core.RunRecord;
+import com.hunar.agent.core.SafetyGate;
 import com.hunar.agent.core.SkillDoc;
 import com.hunar.agent.core.SkillRouter;
 import com.hunar.agent.core.SkillPatch;
@@ -261,6 +262,7 @@ public final class Agent {
                 notifyObservers();
 
                 final int[] lastRows = new int[]{0};
+                keepAwake(svc, true);
                 final ExecutorUi live = new ExecutorUi(svc);
                 Interpreter.Ui counting = new Interpreter.Ui() {
                     public PruneResult snapshot() {
@@ -294,6 +296,7 @@ public final class Agent {
                     return;
                 } finally {
                     engine.unload();
+                    keepAwake(svc, false);
                 }
 
                 // The walk is shown as a run block, so the person can see what it did before keeping it.
@@ -317,16 +320,51 @@ public final class Agent {
                 summary.latencyMs = System.currentTimeMillis() - startedAt;
                 thread.add(summary);
 
+                // A clean finish or a clean safety stop is a walk worth writing down. A login/CAPTCHA
+                // wall or a loop pauses honestly for the person instead.
+                if (!r.reachedGoal && !r.blockedBySafety) {
+                    String why = r.askUser != null && !r.askUser.trim().isEmpty() ? r.askUser
+                            : (r.failure == null ? "something did not look right" : r.failure.message);
+                    if (FailureRecord.ASK_USER.equals(r.failure == null ? "" : r.failure.kind)) {
+                        say("I need you for this step: " + why);
+                    } else if (FailureRecord.LOOP_DETECTED.equals(r.failure == null ? "" : r.failure.kind)) {
+                        say("I stopped: " + why);
+                    } else {
+                        say("I stopped: " + why);
+                    }
+                    lastFailure = r.failure == null ? new FailureRecord(FailureRecord.UNKNOWN, "", why) : r.failure;
+                    status = "paused";
+                    statusDetail = why;
+                    notifyObservers();
+                    return;
+                }
                 String done = "";
                 for (int i = r.recorded.size() - 1; i >= 0; i--) {
                     String v = r.recorded.get(i).value;
                     if (v != null && !v.trim().isEmpty()) { done = v.trim(); break; }
                 }
-                SkillSynthesizer.Result syn = SkillSynthesizer.fromTrace(g, pkg, label, r.recorded, done);
+                // A browser job that only opened a URL has no launch package to name as its app.
+                String startLabel = label;
+                String startPkg = pkg;
+                for (com.hunar.agent.core.RecordedStep rs : r.recorded) {
+                    if (com.hunar.agent.core.ActionSpec.LAUNCH_APP.equals(rs.action) && rs.pkg != null && !rs.pkg.trim().isEmpty()) {
+                        startPkg = rs.pkg.trim();
+                        String l = appLabel(startPkg);
+                        startLabel = l.isEmpty() ? startPkg : l;
+                        break;
+                    }
+                }
+                SkillSynthesizer.Result syn = SkillSynthesizer.fromTrace(g, startPkg, startLabel, r.recorded, done);
                 if (!syn.ok()) {
-                    say("I stopped before writing that down. " + syn.problem + ".");
-                    status = "idle";
-                    statusDetail = "";
+                    if (r.blockedBySafety) {
+                        say(SafetyGate.BLOCK_HEADLINE + ". I stopped before any payment step and did not write a skill because "
+                                + syn.problem + ".");
+                    } else {
+                        say("I stopped before writing that down. " + syn.problem + ".");
+                    }
+                    status = r.blockedBySafety ? "paused" : "idle";
+                    statusDetail = r.blockedBySafety ? SafetyGate.BLOCK_HEADLINE : "";
+                    if (r.blockedBySafety) lastFailure = r.failure;
                     notifyObservers();
                     return;
                 }
@@ -338,20 +376,28 @@ public final class Agent {
                     notifyObservers();
                     return;
                 }
-                String where = label.isEmpty() ? pkg : label;
-                repo.stagePending(id, syn.skill.toYaml(), "", "", "learned from one run in " + where,
+                String where = startLabel.isEmpty() ? startPkg : startLabel;
+                String whyStage = r.blockedBySafety
+                        ? SafetyGate.BLOCK_HEADLINE + " - learned the flow up to the payment screen in " + where + ", and it will stop there again"
+                        : "learned from one run in " + where;
+                repo.stagePending(id, syn.skill.toYaml(), "", "", whyStage,
                         "model", SkillRepo.KIND_CREATE);
                 activeSkillId = id;
-                stagedWhy = "learned from one run in " + where;
+                stagedWhy = whyStage;
                 stagedPreview = SkillSynthesizer.preview(syn.skill);
                 stagedVersion = 1;
                 status = "staged";
-                statusDetail = "a new job is waiting for one tap";
-                say("That took " + r.recorded.size() + " steps. Keep it and it runs from the file next time, with no model.");
+                statusDetail = r.blockedBySafety ? SafetyGate.BLOCK_HEADLINE : "a new job is waiting for one tap";
+                if (r.blockedBySafety) {
+                    say(SafetyGate.BLOCK_HEADLINE + ". I walked " + r.recorded.size()
+                            + " steps to the payment page and did not tap anything there. Keep it if you want those steps replayed without the model.");
+                } else {
+                    say("That took " + r.recorded.size() + " steps. Keep it and it runs from the file next time, with no model.");
+                }
                 if (svc.overlay() != null) {
-                    svc.overlay().showApproval("Keep this job?", stagedWhy, stagedPreview,
-                            "new skill - " + id, approveCallbacks(svc));
-                    svc.overlay().setPill("Hunar - keep this job?");
+                    svc.overlay().showApproval(r.blockedBySafety ? "Payment blocked - keep this flow?" : "Keep this job?",
+                            stagedWhy, stagedPreview, "new skill - " + id, approveCallbacks(svc));
+                    svc.overlay().setPill(r.blockedBySafety ? "Hunar - stopped at payment" : "Hunar - keep this job?");
                 }
                 notifyObservers();
             }
@@ -447,6 +493,7 @@ public final class Agent {
                 lastTrace = "";
                 notifyObservers();
                 if (svc.overlay() != null) svc.overlay().setPill("Hunar - running");
+                keepAwake(svc, true);
 
                 final String runId = "run-" + System.currentTimeMillis();
                 SkillDoc skill = repo.current(skillId);
@@ -459,6 +506,7 @@ public final class Agent {
                     statusDetail = "waiting for " + spokenSlot(slot);
                     say("I need " + spokenSlot(slot) + " before I can start. Type it here and I will go straight on, "
                             + "and I will not keep it after this run.");
+                    keepAwake(svc, false);
                     notifyObservers();
                     return;
                 }
@@ -479,6 +527,7 @@ public final class Agent {
                     thread.add(say);
                     status = "idle";
                     statusDetail = stale.say;
+                    keepAwake(svc, false);
                     notifyObservers();
                     return;
                 }
@@ -558,9 +607,14 @@ public final class Agent {
                         svc.overlay().showFixCapture(o.failure.headline(), o.failureMessage, fixCallbacks(svc));
                     }
                 }
+                keepAwake(svc, false);
                 notifyObservers();
             }
         });
+    }
+
+    private static void keepAwake(HunarAccessibilityService svc, boolean on) {
+        if (svc != null && svc.overlay() != null) svc.overlay().setKeepScreenOn(on);
     }
 
     private OverlayController.Callbacks fixCallbacks(final HunarAccessibilityService svc) {
@@ -588,6 +642,7 @@ public final class Agent {
                 statusDetail = "working out the change";
                 notifyObservers();
                 HunarAccessibilityService svc = HunarAccessibilityService.get();
+                keepAwake(svc, true);
                 SkillDoc skill = repo.current(activeSkillId);
                 FailureRecord failure = lastFailure == null
                         ? new FailureRecord(FailureRecord.UNKNOWN, "", "no recorded failure") : lastFailure;
@@ -629,6 +684,7 @@ public final class Agent {
                     say("I could not turn that into a change I trust: " + problems.get(0) + ".");
                     status = "paused";
                     statusDetail = problems.get(0);
+                    keepAwake(svc, false);
                     notifyObservers();
                     return;
                 }
@@ -656,6 +712,7 @@ public final class Agent {
                             approveCallbacks(svc));
                     svc.overlay().setPill("Hunar - approve change");
                 }
+                keepAwake(svc, false);
                 notifyObservers();
             }
         });
@@ -730,6 +787,7 @@ public final class Agent {
                 }
                 status = "running";
                 notifyObservers();
+                keepAwake(svc, true);
                 SkillDoc skill = repo.current(skillId);
                 int pass = 0;
                 int repeats = 0;
@@ -760,6 +818,7 @@ public final class Agent {
                     svc.overlay().showBanner(lastBanner, repeats == 0);
                     svc.overlay().setPill("Hunar - idle");
                 }
+                keepAwake(svc, false);
                 notifyObservers();
             }
         });

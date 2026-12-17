@@ -9,7 +9,7 @@ import java.util.Map;
  * every guard is checked before the step it protects, and anything ambiguous stops the run.
  */
 public final class Interpreter {
-    public static final int MAX_STEPS = 12;
+    public static final int MAX_STEPS = 18;
     public static final int MAX_RETRIES_PER_STEP = 1;
 
     public interface Ui {
@@ -25,6 +25,12 @@ public final class Interpreter {
 
         /** Opens a link in whatever handles it. A tree that cannot do this says so by returning false. */
         default boolean openUrl(String url) { return false; }
+
+        /** Turns a human app name ("Calculator") into a package, or returns the input unchanged. */
+        default String resolveApp(String nameOrPkg) { return nameOrPkg; }
+
+        /** Goes to the launcher home screen. */
+        default boolean home() { return false; }
     }
 
     public interface Listener {
@@ -109,6 +115,8 @@ public final class Interpreter {
         PruneResult t = ui.snapshot();
         o.lastScreenRows = t == null ? 0 : t.prunedCount();
         String pkg = skill.targetPkg();
+        if (!pkg.isEmpty() && !pkg.contains(".")) pkg = ui.resolveApp(pkg);
+        pkg = pkg == null ? "" : pkg;
         if (!pkg.isEmpty() && (t == null || !pkg.equals(t.pkg))) {
             trace(o, l, "opening " + pkg);
             if (!ui.launchApp(pkg)) return fail(o, new Err(FailureRecord.APP_NOT_FOREGROUND, "", "could not open " + pkg));
@@ -229,7 +237,9 @@ public final class Interpreter {
         PruneResult t = ui.snapshot();
 
         if (ActionSpec.LAUNCH_APP.equals(act)) {
-            String pkg = a.pkg != null ? a.pkg : skill.targetPkg();
+            String pkg = a.pkg != null ? a.pkg : (skill == null ? "" : skill.targetPkg());
+            if (!pkg.contains(".")) pkg = ui.resolveApp(pkg);
+            if (pkg == null || pkg.trim().isEmpty()) return new Err(FailureRecord.APP_NOT_FOREGROUND, id, "could not find that app on this phone");
             if (!ui.launchApp(pkg)) return new Err(FailureRecord.APP_NOT_FOREGROUND, id, "could not launch " + pkg);
             Condition fg = new Condition();
             fg.name = Conditions.APP_IN_FOREGROUND;
@@ -244,6 +254,22 @@ public final class Interpreter {
         }
         if (ActionSpec.BACK.equals(act)) {
             ui.back();
+            return null;
+        }
+        if (ActionSpec.HOME.equals(act)) {
+            if (!ui.home()) return new Err(FailureRecord.UNKNOWN, id, "could not go to the home screen");
+            return null;
+        }
+        if (ActionSpec.WAIT.equals(act)) {
+            // Event-driven: settles when the screen has been quiet, never a blind sleep.
+            Condition idle = new Condition();
+            idle.name = Conditions.IDLE;
+            idle.timeoutMs = a.timeoutMs;
+            if (!a.selector.isEmpty()) {
+                idle.name = Conditions.NODE_VISIBLE;
+                idle.selector = a.selector;
+            }
+            ui.waitFor(idle, a.timeoutMs);
             return null;
         }
         if (ActionSpec.WAIT_FOR_NODE.equals(act)) {

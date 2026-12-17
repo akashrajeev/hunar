@@ -14,6 +14,12 @@ public final class FailureRecord {
     public static final String COMPLETION_FAILED = "COMPLETION_FAILED";
     public static final String NO_ENGINE = "NO_ENGINE";
     public static final String UNKNOWN = "UNKNOWN";
+    /** The planner reached a wall it should not cross alone: login, CAPTCHA, OTP, ambiguity. */
+    public static final String ASK_USER = "ASK_USER";
+    /** The same action on the same screen repeated; stop instead of looping. */
+    public static final String LOOP_DETECTED = "LOOP_DETECTED";
+    /** A payment / checkout / sensitive screen or action: stopped before anything was confirmed. */
+    public static final String SAFETY_BLOCKED = "SAFETY_BLOCKED";
 
     public String kind = UNKNOWN;
     public String stepId = "";
@@ -52,6 +58,9 @@ public final class FailureRecord {
         if (VERIFY_FAILED.equals(kind)) return "Paused: check after the step did not pass";
         if (CONFIRM_DENIED.equals(kind)) return "Stopped: you declined the confirmation";
         if (NO_ENGINE.equals(kind)) return "Stopped: no inference engine loaded";
+        if (ASK_USER.equals(kind)) return "Paused: I need you for this step";
+        if (LOOP_DETECTED.equals(kind)) return "Paused: I was about to repeat the same step, so I stopped";
+        if (SAFETY_BLOCKED.equals(kind)) return "PAYMENT / SENSITIVE ACTION BLOCKED \u2014 Hunar stopped safely here";
         return "Paused: " + (message == null || message.isEmpty() ? kind : message);
     }
 }

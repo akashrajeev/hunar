@@ -21,6 +21,10 @@ public final class RecordedStep {
     public String hint;
     /** The words on the field that was typed into, used to name the slot. */
     public String fieldLabel;
+    /** For a cross-app job: the package (or app name) a launch_app step opens. */
+    public String pkg;
+    /** For a read/extract step: the slot the row's words are saved into. */
+    public String slot;
 
     public RecordedStep() {}
 
@@ -32,9 +36,10 @@ public final class RecordedStep {
 
     public boolean usable() {
         if (action == null || action.isEmpty()) return false;
-        if (ActionSpec.LAUNCH_APP.equals(action)) return true;
+        if (ActionSpec.LAUNCH_APP.equals(action)) return pkg != null && !pkg.trim().isEmpty();
+        if (ActionSpec.OPEN_URL.equals(action)) return value != null && !value.trim().isEmpty();
         if (ActionSpec.TYPE.equals(action)) return text != null || desc != null || hint != null || viewId != null;
-        if (ActionSpec.SCROLL.equals(action) || ActionSpec.BACK.equals(action)
+        if (ActionSpec.SCROLL.equals(action) || ActionSpec.BACK.equals(action) || ActionSpec.HOME.equals(action)
                 || ActionSpec.HIDE_KEYBOARD.equals(action)) return true;
         return text != null || desc != null || hint != null || viewId != null;
     }

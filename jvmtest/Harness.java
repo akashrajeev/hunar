@@ -3,6 +3,7 @@ package com.hunar.agent.jvmtest;
 import com.hunar.agent.core.*;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -46,6 +47,7 @@ public final class Harness {
         testSkillPatch();
         testBookingPrimitives();
         testSlotAsk();
+        testOvernightCore();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
@@ -1180,6 +1182,197 @@ public final class Harness {
         filled.put("otp", "482913");
         check("slots: once the person answers, nothing is missing", SlotBinder.missingRequired(slotsSpec, filled).isEmpty(), "");
         eq("slots: the answer is what the step types", "482913", SlotBinder.fill("{{otp}}", filled));
+    }
+
+    // ---------- overnight additions: safety, loops, cross-app synthesis, open_url ----------
+
+    /** A screen that never changes, so the same action is offered again and again. */
+    static class StuckUi implements Interpreter.Ui {
+        public PruneResult snapshot() {
+            PruneResult t = new PruneResult();
+            t.pkg = "com.example.stuck";
+            t.settled = true;
+            PrunedNode n = new PrunedNode();
+            n.idx = 1; n.role = "BTN"; n.text = "Retry"; n.x1 = 0; n.y1 = 0; n.x2 = 500; n.y2 = 100;
+            n.clickable = true; n.enabled = true;
+            t.nodes.add(n);
+            return t;
+        }
+        public boolean launchApp(String pkg) { return true; }
+        public boolean tap(PrunedNode n) { return true; }
+        public boolean tapText(String s) { return true; }
+        public boolean setText(PrunedNode n, String s) { return true; }
+        public boolean hideKeyboard() { return true; }
+        public boolean back() { return true; }
+        public boolean scroll(PrunedNode n, boolean forward) { return true; }
+        public boolean waitFor(Condition c, int ms) { return Conditions.eval(c, snapshot()); }
+    }
+
+    /** A browser page with one link, for open_url skills. */
+    static class WebUi implements Interpreter.Ui {
+        boolean opened;
+        public PruneResult snapshot() {
+            PruneResult t = new PruneResult();
+            t.pkg = "com.android.chrome";
+            t.settled = true;
+            PrunedNode n = new PrunedNode();
+            n.idx = 1; n.role = "BTN"; n.text = "Search"; n.x1 = 0; n.y1 = 0; n.x2 = 500; n.y2 = 100;
+            n.clickable = true; n.enabled = true;
+            t.nodes.add(n);
+            return t;
+        }
+        public boolean launchApp(String pkg) { return true; }
+        public boolean tap(PrunedNode n) { return true; }
+        public boolean tapText(String s) { return true; }
+        public boolean setText(PrunedNode n, String s) { return true; }
+        public boolean hideKeyboard() { return true; }
+        public boolean back() { return true; }
+        public boolean scroll(PrunedNode n, boolean forward) { return true; }
+        public boolean waitFor(Condition c, int ms) { return Conditions.eval(c, snapshot()); }
+        public boolean openUrl(String url) { opened = true; return true; }
+    }
+
+    static void testOvernightCore() {
+        // Duplicate rows in the accessibility tree (Huawei Settings) collapse to one control.
+        Node root = new Node();
+        root.cls = "android.widget.FrameLayout";
+        root.x1 = 0; root.y1 = 0; root.x2 = 1080; root.y2 = 2400;
+        Node a = node("android.widget.TextView", "title", "Wi-Fi", "", 100, 500, 300, 560, false, false);
+        Node b = node("android.widget.TextView", "title", "Wi-Fi", "", 100, 500, 300, 560, false, false);
+        root.children.add(a);
+        root.children.add(b);
+        PruneResult pruned = new UiTreePruner().prune(root, "com.android.settings", 0, 3, 1);
+        eq("pruner: an identical duplicate row is kept once", Integer.valueOf(1), Integer.valueOf(pruned.nodes.size()));
+
+        // Safety gate: payment-looking actions need confirm, ordinary taps do not.
+        ActionSpec search = new ActionSpec();
+        search.action = ActionSpec.TAP;
+        search.selector = Selector.byText("Search buses");
+        check("safety: searching buses is not a sensitive action", !SafetyGate.needsConfirm(search), search.describe());
+        String[] blocked = {"Proceed to Pay", "Pay Now", "UPI", "Credit Card", "Confirm Booking", "Place Order", "Enter OTP", "Book Now"};
+        boolean allBlocked = true;
+        for (String label : blocked) {
+            ActionSpec pay = new ActionSpec();
+            pay.action = ActionSpec.TAP;
+            pay.selector = Selector.byText(label);
+            if (!SafetyGate.needsConfirm(pay)) { allBlocked = false; log.append("  not blocked: ").append(label).append('\n'); }
+        }
+        check("safety: pay / UPI / card / booking / OTP labels all need confirm", allBlocked, "");
+        PruneResult payScreen = new PruneResult();
+        PrunedNode payNode = new PrunedNode();
+        payNode.idx = 1; payNode.text = "Proceed to Pay"; payNode.enabled = true;
+        payScreen.nodes.add(payNode);
+        check("safety: a payment screen is recognised before any tap",
+                SafetyGate.isPaymentScreen(payScreen) && "proceed to pay".equals(SafetyGate.paymentScreenSignal(payScreen)),
+                String.valueOf(SafetyGate.paymentScreenSignal(payScreen)));
+        PruneResult plain = new PruneResult();
+        PrunedNode plainNode = new PrunedNode();
+        plainNode.idx = 1; plainNode.text = "Search buses"; plainNode.enabled = true;
+        plain.nodes.add(plainNode);
+        check("safety: an ordinary screen is not flagged as payment", !SafetyGate.isPaymentScreen(plain), "");
+
+        // Slow path: done is success, not a failure.
+        String[] doneReplies = {"{\"action\":\"tap\",\"text\":\"Retry\"}", "{\"action\":\"done\"}"};
+        SlowPathAgent.Result done = new SlowPathAgent().explore("do the thing", null,
+                new HashMap<String, String>(), new StuckUi(), new ScriptedEngine(doneReplies), new Silent(), 5);
+        check("slow path: done means the job finished cleanly", done.ok && done.reachedGoal && done.failure == null,
+                String.valueOf(done.failure == null ? "" : done.failure.message));
+        eq("slow path: the finished walk keeps its recorded steps", Integer.valueOf(1), Integer.valueOf(done.recorded.size()));
+        String withHistory = SlowPathAgent.buildPrompt("goal", new PruneResult(), 1, 5,
+                java.util.Arrays.asList("1. tap \"Retry\" -> ok"));
+        check("slow path: the prompt carries the steps already done", withHistory.contains("Steps already done") && withHistory.contains("1. tap \"Retry\""), withHistory);
+
+        // Slow path: the same action on the same screen twice is a loop; the third try stops.
+        String[] loopReplies = {"{\"action\":\"tap\",\"text\":\"Retry\"}", "{\"action\":\"tap\",\"text\":\"Retry\"}",
+                "{\"action\":\"tap\",\"text\":\"Retry\"}", "{\"action\":\"tap\",\"text\":\"Retry\"}"};
+        SlowPathAgent.Result loop = new SlowPathAgent().explore("loop forever", null,
+                new HashMap<String, String>(), new StuckUi(), new ScriptedEngine(loopReplies), new Silent(), 6);
+        check("slow path: a repeating action loop is detected and stopped",
+                !loop.ok && loop.failure != null && FailureRecord.LOOP_DETECTED.equals(loop.failure.kind), String.valueOf(loop.failure == null ? "" : loop.failure.kind));
+        eq("slow path: the loop stop happens before the third identical tap", Integer.valueOf(2), Integer.valueOf(loop.actions));
+
+        // Slow path: a payment screen stops the walk before the model is asked anything.
+        final class PayUi extends StuckUi {
+            public PruneResult snapshot() {
+                PruneResult t = super.snapshot();
+                t.nodes.get(0).text = "Proceed to Pay";
+                return t;
+            }
+        }
+        SlowPathAgent.Result payStop = new SlowPathAgent().explore("book a bus", null,
+                new HashMap<String, String>(), new PayUi(), new ScriptedEngine(new String[]{"{\"action\":\"tap\",\"text\":\"Proceed to Pay\"}"}), new Silent(), 6);
+        check("slow path: payment screen hard-stops with SAFETY_BLOCKED",
+                !payStop.ok && payStop.blockedBySafety && payStop.failure != null
+                        && FailureRecord.SAFETY_BLOCKED.equals(payStop.failure.kind), String.valueOf(payStop.failure == null ? "" : payStop.failure.kind));
+        eq("slow path: nothing was tapped on the payment screen", Integer.valueOf(0), Integer.valueOf(payStop.actions));
+
+        // Slow path: ask_user pauses honestly instead of guessing.
+        SlowPathAgent.Result ask = new SlowPathAgent().explore("login wall", null,
+                new HashMap<String, String>(), new StuckUi(), new ScriptedEngine(new String[]{"{\"action\":\"ask_user\",\"why\":\"the app wants a login code\"}"}), new Silent(), 5);
+        check("slow path: ask_user is an honest pause",
+                !ask.ok && ask.failure != null && FailureRecord.ASK_USER.equals(ask.failure.kind)
+                        && "the app wants a login code".equals(ask.askUser), String.valueOf(ask.askUser));
+
+        // Slow path: extract/read saves a visible row into a slot; index-based taps resolve from the tree.
+        final Map<String, String> webSlots = new HashMap<String, String>();
+        String[] webReplies = {"{\"action\":\"open_url\",\"url\":\"https://example.com\"}",
+                "{\"action\":\"extract\",\"index\":1,\"save_as\":\"heading\"}", "{\"action\":\"done\"}"};
+        SlowPathAgent.Result web = new SlowPathAgent().explore("read the page", null, webSlots,
+                new WebUi(), new ScriptedEngine(webReplies), new Silent(), 5);
+        check("slow path: open_url + extract + done succeeds", web.ok && web.recorded.size() == 2
+                && "Search".equals(webSlots.get("heading")), webSlots + " rec=" + web.recorded.size());
+        SkillSynthesizer.Result webSyn = SkillSynthesizer.fromTrace("read the page", "com.hunar.agent", "Hunar", web.recorded, "");
+        check("open_url: a browser walk synthesises with no launch package", webSyn.ok() && "".equals(webSyn.skill.targetPkg()),
+                webSyn.problem + " pkg=" + (webSyn.ok() ? webSyn.skill.targetPkg() : "?"));
+        if (webSyn.ok()) {
+            check("open_url: the first step is open_url tagged net fetch",
+                    ActionSpec.OPEN_URL.equals(Y.str(webSyn.skill.steps().get(0), "action", ""))
+                            && "fetch".equals(Y.str(webSyn.skill.steps().get(0), "net", "")), webSyn.skill.toYaml());
+            check("extract: the read step carries a slot", webSyn.skill.slots().containsKey("heading")
+                    && webSyn.skill.toYaml().contains("{{heading}}"), webSyn.skill.toYaml());
+            WebUi replayUi = new WebUi();
+            Map<String, String> replaySlots = new HashMap<String, String>();
+            Interpreter.Outcome replay = new Interpreter().run(webSyn.skill, replaySlots, replayUi, new Silent());
+            check("open_url: replay opens the URL with no model and reads the slot",
+                    replay.ok && replayUi.opened && "Search".equals(replaySlots.get("heading")), replay.trace.toString());
+        }
+
+        // Cross-app: a recorded launch_app in the middle becomes its own step.
+        List<RecordedStep> cross = new ArrayList<RecordedStep>();
+        RecordedStep l1 = RecordedStep.of(ActionSpec.LAUNCH_APP);
+        l1.pkg = "com.example.calc";
+        RecordedStep r1 = RecordedStep.of(ActionSpec.READ);
+        r1.text = "42"; r1.slot = "answer";
+        RecordedStep l2 = RecordedStep.of(ActionSpec.LAUNCH_APP);
+        l2.pkg = "com.example.notes";
+        RecordedStep t2 = RecordedStep.of(ActionSpec.TYPE);
+        t2.hint = "Title"; t2.fieldLabel = "Title"; t2.value = "Answer is 42";
+        cross.add(l1); cross.add(r1); cross.add(l2); cross.add(t2);
+        SkillSynthesizer.Result crossSyn = SkillSynthesizer.fromTrace("calc then note", "com.hunar.agent", "Hunar", cross, "");
+        check("cross-app: synthesis keeps both apps' launch steps", crossSyn.ok() && "com.example.calc".equals(crossSyn.skill.targetPkg())
+                && crossSyn.skill.toYaml().contains("package: com.example.notes"), crossSyn.problem + (crossSyn.ok() ? crossSyn.skill.toYaml() : ""));
+        if (crossSyn.ok()) {
+            check("cross-app: the read slot is declared and used", crossSyn.skill.slots().containsKey("answer")
+                    && crossSyn.skill.toYaml().contains("{{answer}}"), crossSyn.skill.toYaml());
+            check("cross-app: the typed value becomes its own slot", crossSyn.skill.slots().containsKey("title"), crossSyn.skill.toYaml());
+        }
+
+        // home and wait are known actions, and Interpreter dispatches home.
+        check("actions: home and wait are known to the runner", ActionSpec.known(ActionSpec.HOME) && ActionSpec.known(ActionSpec.WAIT), "");
+        final boolean[] homed = new boolean[]{false};
+        WebUi homeUi = new WebUi() {
+            public boolean home() { homed[0] = true; return true; }
+        };
+        Map<String, Object> homeSkill = Y.map(
+                "skill_id", "go_home", "title", "Go home", "version", Integer.valueOf(1),
+                "target_app", Y.map("package", "", "tested_version_code", Long.valueOf(0)),
+                "slots", Y.map(), "guards", Y.list(),
+                "steps", Y.list(Y.map("id", "s1", "action", "home", "net", "none"),
+                        Y.map("id", "s2", "action", "wait", "timeout_ms", Integer.valueOf(50), "net", "none")),
+                "completion_check", Y.list(Y.map("condition", "idle", "timeout_ms", Integer.valueOf(200))),
+                "on_fail", Y.map("action", "halt_notify_and_rollback"));
+        Interpreter.Outcome homeOut = new Interpreter().run(new SkillDoc(homeSkill), new HashMap<String, String>(), homeUi, new Silent());
+        check("actions: home + wait run on the fast path", homeOut.ok && homed[0], homeOut.trace.toString());
     }
 
 }

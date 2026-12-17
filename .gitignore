@@ -11,3 +11,7 @@ keystore/
 *.jks
 *.keystore
 .env
+
+# model weights (never commit)
+.models/
+*.gguf

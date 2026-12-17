@@ -1,6 +1,7 @@
 package com.hunar.agent.android
 
 import android.content.Context
+import android.util.Log
 import com.hunar.agent.core.InferenceEngine
 import com.suhel.llamabro.ContextSize
 import com.suhel.llamabro.DeviceKind
@@ -31,12 +32,17 @@ class LlamaBroEngine(
     private val modelPath: String,
     private val mmprojPath: String,
 ) : InferenceEngine {
+    companion object {
+        private const val TAG = "HunarLlama"
+    }
+
     private var llama: LlamaBro? = null
     private var model: Model? = null
     private var loadMs = 0L
     private var tps = 0.0
     private var ceiling = 2048
     private var backend = "cpu"
+    private var usedBackend = ""
     private var contextTokens = 4096
     private var threadCount = Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
 
@@ -59,15 +65,39 @@ class LlamaBroEngine(
     override fun load() {
         val weights = File(modelPath)
         if (!weights.isFile) throw IllegalStateException("no model file at $modelPath")
+        val requested = backend.lowercase()
+        try {
+            loadWith(weights, requested)
+            usedBackend = requested
+        } catch (t: Throwable) {
+            // A phone without the vendor GPU/NPU driver must still run: fall back to CPU once.
+            if (requested == "cpu") throw t
+            Log.w(TAG, "backend $requested failed (${t.message}); falling back to CPU")
+            try {
+                close()
+            } catch (ignored: Exception) {
+                // nothing loaded yet
+            }
+            loadWith(weights, "cpu")
+            usedBackend = "cpu"
+        }
+        Log.i(TAG, "loaded in $loadMs ms backend=$usedBackend ctx=$contextTokens threads=$threadCount")
+    }
+
+    private fun loadWith(
+        weights: File,
+        which: String,
+    ) {
         val encoder = File(mmprojPath)
         val hasEncoder = mmprojAttached()
         val policy =
-            when (backend) {
+            when (which) {
                 "npu" -> DevicePolicy.Prefer(DeviceKind.Npu)
                 "gpu" -> DevicePolicy.Prefer(DeviceKind.Gpu)
                 else -> DevicePolicy.Prefer(DeviceKind.Cpu)
             }
         val started = System.currentTimeMillis()
+        Log.i(TAG, "loading ${weights.absolutePath} backend=$which threads=$threadCount mmproj=$hasEncoder")
         runBlocking {
             val bro = LlamaBro.create(ctx)
             val source =
@@ -86,6 +116,8 @@ class LlamaBroEngine(
         loadMs = System.currentTimeMillis() - started
         ceiling = model?.info?.contextSize ?: contextTokens
     }
+
+    fun backendUsed(): String = usedBackend
 
     override fun complete(
         prompt: String,
@@ -123,13 +155,23 @@ class LlamaBroEngine(
         }
 
     override fun close() {
+        val had = model
         try {
-            model?.close()
+            // LlamaBro is a factory with no close(): the native shutdown hangs off the Model.
+            // Model.close() only queues it, so wait for the join here; otherwise the weights can
+            // still be resident when unload() returns and the next slow-path load doubles the RAM.
+            runBlocking { had?.closeAndJoin() }
         } catch (e: Exception) {
-            // already closed
+            // already closed, or the native side is already gone
+            try {
+                had?.close()
+            } catch (ignored: Exception) {
+                // nothing left to release
+            }
         }
         model = null
         llama = null
+        if (had != null) Log.i(TAG, "closed; weights released")
     }
 
     override fun isLoaded(): Boolean = model != null

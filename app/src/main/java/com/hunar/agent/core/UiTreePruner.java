@@ -26,7 +26,6 @@ public final class UiTreePruner {
         if (n == null || out.nodes.size() >= MAX_NODES || depth > MAX_DEPTH) return;
         if (keep(n)) {
             PrunedNode p = new PrunedNode();
-            p.idx = out.nodes.size() + 1;
             p.role = role(n);
             p.viewId = n.viewId == null ? "" : n.viewId;
             p.text = trim(n.text);
@@ -40,9 +39,28 @@ public final class UiTreePruner {
             p.dialog = n.dialogWindow || (n.cls != null && n.cls.contains("Dialog"));
             p.tag = n.tag;
             if (out.imeOpen && n.y2 > out.imeTopY && (n.editable || n.clickable)) p.occluded = true;
-            out.nodes.add(p);
+            if (!duplicateOf(out, p)) {
+                p.idx = out.nodes.size() + 1;
+                out.nodes.add(p);
+            }
         }
         for (Node c : n.children) walk(c, out, depth + 1);
+    }
+
+    /**
+     * Some builds (Huawei Settings, for one) expose the same row twice at the same place and with
+     * the same words. That is one control, not two, so a second identical copy is dropped before
+     * the runner can call the screen ambiguous. Two genuinely different rows differ in bounds.
+     */
+    static boolean duplicateOf(PruneResult out, PrunedNode p) {
+        for (PrunedNode e : out.nodes) {
+            if (e.x1 == p.x1 && e.y1 == p.y1 && e.x2 == p.x2 && e.y2 == p.y2
+                    && e.role.equals(p.role) && e.viewId.equals(p.viewId)
+                    && e.text.equals(p.text) && e.hint.equals(p.hint) && e.desc.equals(p.desc)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Keeps only rows a human could point at or a runner could act on. */

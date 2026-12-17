@@ -278,6 +278,10 @@ public final class ChatActivity extends Activity implements Agent.Observer {
     // ---------------- rendering ----------------
 
     private void render() {
+        boolean active = "running".equals(agent.status) || "compiling".equals(agent.status)
+                || "learning".equals(agent.status) || "harness".equals(agent.status);
+        if (active) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (engineNote != null) {
             ModelStore ms = new ModelStore(this);
             String state = EngineStatus.NOT_ATTACHED;
@@ -524,11 +528,12 @@ public final class ChatActivity extends Activity implements Agent.Observer {
 
     static String plainAction(TraceEvent e) {
         if (TraceEvent.GUARD.equals(e.kind)) return "Guard";
-        if ("launch_app".equals(e.action)) return "Opened Keep";
+        if ("launch_app".equals(e.action)) return "Opened the app";
         if ("tap".equals(e.action)) return "Tapped";
         if ("type".equals(e.action)) {
             if (e.target != null && e.target.contains("editable_title")) return "Typed the title";
-            return "Typed the body";
+            if (e.target != null && e.target.contains("editable_note")) return "Typed the body";
+            return "Typed";
         }
         return e.action;
     }

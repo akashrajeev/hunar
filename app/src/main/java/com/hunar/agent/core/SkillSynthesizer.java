@@ -50,10 +50,30 @@ public final class SkillSynthesizer {
             r.problem = "nothing in that run could be written down as a step";
             return r;
         }
+        // Pick the package the skill opens first: a recorded launch_app wins (cross-app jobs start by
+        // opening an app), then the app the walk began in; a pure browser job starts with open_url
+        // and needs no launch at all.
+        String first = pkg == null || pkg.trim().isEmpty() ? "" : pkg.trim();
+        boolean sawLaunch = false;
+        boolean sawUrl = false;
+        for (RecordedStep s : usable) {
+            if (ActionSpec.LAUNCH_APP.equals(s.action) && s.pkg != null && !s.pkg.trim().isEmpty()) {
+                if (!sawLaunch) { first = s.pkg.trim(); sawLaunch = true; }
+            }
+            if (ActionSpec.OPEN_URL.equals(s.action)) sawUrl = true;
+        }
+        if (!sawLaunch && sawUrl) first = "";
+
+        // Count the steps that will actually be written: same-app launches fold into the opening step.
+        int written = 0;
+        for (RecordedStep s : usable) {
+            if (ActionSpec.LAUNCH_APP.equals(s.action) && first.equals(s.pkg == null ? "" : s.pkg.trim())) continue;
+            written++;
+        }
         // One step is the launch, which the runner does itself, so the bound is what is left.
-        int room = Interpreter.MAX_STEPS - 1;
-        if (usable.size() > room) {
-            r.problem = "that job took " + usable.size() + " steps and the runner is bounded to "
+        int room = Interpreter.MAX_STEPS - (first.isEmpty() ? 0 : 1);
+        if (written > room) {
+            r.problem = "that job took " + written + " steps and the runner is bounded to "
                     + Interpreter.MAX_STEPS + ", so I would write a skill that stops halfway";
             return r;
         }
@@ -64,20 +84,35 @@ public final class SkillSynthesizer {
         Map<String, Integer> slotUse = new LinkedHashMap<String, Integer>();
         List<Object> steps = new ArrayList<Object>();
 
-        String first = pkg == null || pkg.trim().isEmpty() ? "" : pkg.trim();
-        Map<String, Object> launch = Y.map(
-                "id", "s1",
-                "action", ActionSpec.LAUNCH_APP,
-                "net", "none",
-                "wait_for", Y.map("condition", Conditions.IDLE, "timeout_ms", Integer.valueOf(4000)));
-        if (!first.isEmpty()) launch.put("package", first);
-        steps.add(launch);
+        if (!first.isEmpty()) {
+            Map<String, Object> launch = Y.map(
+                    "id", "s1",
+                    "action", ActionSpec.LAUNCH_APP,
+                    "package", first,
+                    "net", "none",
+                    "wait_for", Y.map("condition", Conditions.IDLE, "timeout_ms", Integer.valueOf(4000)));
+            steps.add(launch);
+        }
 
-        int n = 2;
+        int n = steps.size() + 1;
         for (RecordedStep s : usable) {
+            if (ActionSpec.LAUNCH_APP.equals(s.action)) {
+                String p = s.pkg == null ? "" : s.pkg.trim();
+                if (p.isEmpty() || first.equals(p)) continue; // already opened by the opening step
+                Map<String, Object> open = Y.map("id", "s" + n, "action", ActionSpec.LAUNCH_APP,
+                        "package", p, "net", "none",
+                        "wait_for", Y.map("condition", Conditions.IDLE, "timeout_ms", Integer.valueOf(4000)));
+                steps.add(open);
+                n++;
+                continue;
+            }
             Map<String, Object> step = Y.map("id", "s" + n, "action", s.action, "net", "none");
             Selector sel = s.selector();
             if (!sel.isEmpty()) step.put("selector", sel.toMap());
+            if (ActionSpec.OPEN_URL.equals(s.action)) {
+                step.put("value", s.value == null ? "" : s.value.trim());
+                step.put("net", "fetch");
+            }
             if (ActionSpec.TYPE.equals(s.action)) {
                 String slot = slotNameFor(s.fieldLabel, s.text, s.desc, n);
                 if (slotUse.containsKey(slot)) slot = slot + "_" + n;
@@ -86,6 +121,17 @@ public final class SkillSynthesizer {
                 Map<String, Object> spec = Y.map("type", "text", "required", Boolean.FALSE);
                 if (s.value != null && !s.value.trim().isEmpty()) spec.put("default", s.value);
                 slots.put(slot, spec);
+                r.slotNames.add(slot);
+            }
+            if (ActionSpec.READ.equals(s.action)) {
+                String slot = slug(s.slot == null ? "" : s.slot);
+                if (slot.equals("learned_job") || slot.isEmpty()) slot = "value";
+                if (slotUse.containsKey(slot)) slot = slot + "_" + n;
+                slotUse.put(slot, Integer.valueOf(n));
+                step.put("value", "{{" + slot + "}}");
+                if (!slots.containsKey(slot)) {
+                    slots.put(slot, Y.map("type", "text", "required", Boolean.FALSE, "default", ""));
+                }
                 r.slotNames.add(slot);
             }
             step.put("wait_for", Y.map("condition", Conditions.IDLE, "timeout_ms", Integer.valueOf(1500)));
@@ -101,6 +147,8 @@ public final class SkillSynthesizer {
         } else if (!first.isEmpty()) {
             completion.add(Y.map("condition", Conditions.APP_IN_FOREGROUND, "value", first,
                     "timeout_ms", Integer.valueOf(4000)));
+        } else if (sawUrl) {
+            completion.add(Y.map("condition", Conditions.IDLE, "timeout_ms", Integer.valueOf(1500)));
         } else {
             r.problem = "I have nothing on screen that proves the job finished";
             return r;

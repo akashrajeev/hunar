@@ -17,6 +17,8 @@ import java.security.MessageDigest;
  * before it is ever loaded. Plain sentences out, never an exception.
  */
 public final class ModelDownloader {
+    private static final int HEAD_BYTES = ModelStore.HEAD_BYTES;
+
     private static final String TAG = "HunarDownload";
 
     public interface Progress {
@@ -61,6 +63,11 @@ public final class ModelDownloader {
                     if (code >= 400) {
                         cb.onFailed("The download server answered with an error, so nothing was saved.");
                         return;
+                    }
+                    if (have > 0 && code == HttpURLConnection.HTTP_OK) {
+                        // The server ignored the Range header and is sending the whole file. Start
+                        // from zero instead of appending a full copy onto the partial one.
+                        have = 0;
                     }
                     long total = have + c.getContentLength();
                     InputStream in = c.getInputStream();
@@ -122,7 +129,7 @@ public final class ModelDownloader {
                 f.delete();
                 return "The file did not match its expected checksum, so I deleted it rather than run it.";
             }
-            byte[] head = ModelStore.head(f, 1 << 20);
+            byte[] head = ModelStore.head(f, HEAD_BYTES);
             GgufHeader h = GgufHeader.parse(head);
             if (!h.ok) {
                 f.delete();

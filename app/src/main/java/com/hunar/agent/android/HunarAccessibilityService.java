@@ -78,7 +78,16 @@ public final class HunarAccessibilityService extends AccessibilityService {
 
     public OverlayController overlay() { return overlay; }
 
-    public String foregroundPackage() { return lastPackage; }
+    /** The package of the active window, not merely the last event (which may be the IME or shade). */
+    public String foregroundPackage() {
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null && root.getPackageName() != null) return root.getPackageName().toString();
+        } catch (RuntimeException ignored) {
+            // fall back to the last event's package
+        }
+        return lastPackage;
+    }
 
     /** One screen read: IME window geometry, active window tree, optional dialog windows. */
     public PruneResult snapshot() {
@@ -204,6 +213,10 @@ public final class HunarAccessibilityService extends AccessibilityService {
 
     public boolean back() {
         return performGlobalAction(GLOBAL_ACTION_BACK);
+    }
+
+    public boolean home() {
+        return performGlobalAction(GLOBAL_ACTION_HOME);
     }
 
     public boolean scroll(PrunedNode n, boolean forward) {

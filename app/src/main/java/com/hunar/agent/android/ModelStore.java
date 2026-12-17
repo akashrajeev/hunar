@@ -21,6 +21,9 @@ import java.security.MessageDigest;
  * it. Every failure comes back as a plain sentence, never an exception.
  */
 public final class ModelStore {
+    /** 16 MB: Qwen 3.5 4B keeps its file_type after a large tokenizer array, past the first 1 MB. */
+    static final int HEAD_BYTES = 16 << 20;
+
     private final Context ctx;
     private final SharedPreferences prefs;
     private final File dir;
@@ -87,7 +90,7 @@ public final class ModelStore {
             r.sizeBytes = total;
 
             if (!asMmproj) {
-                byte[] head = head(out, 1 << 20);
+                byte[] head = head(out, HEAD_BYTES);
                 GgufHeader h = GgufHeader.parse(head);
                 r.header = h;
                 if (!h.ok) {
@@ -114,10 +117,41 @@ public final class ModelStore {
         }
     }
 
+    /**
+     * Startup adoption: if a model was pushed into app-private storage as files/models/model.gguf
+     * (adb run-as, or a previous install), register it without the person attaching it by hand.
+     * An mmproj.gguf sitting next to it is registered too. Verified stays false until Verify is run
+     * or the downloader checked the hash, so the status line never claims more than it knows.
+     */
+    public boolean autoAdopt() {
+        try {
+            File f = new File(dir, "model.gguf");
+            if (!f.isFile() || f.length() < 1024) return false;
+            GgufHeader h = GgufHeader.parse(head(f, HEAD_BYTES));
+            if (!h.ok) return false;
+            boolean missing = modelPath().isEmpty() || !new File(modelPath()).isFile();
+            android.content.SharedPreferences.Editor ed = prefs.edit();
+            if (missing) {
+                ed.putString("model_path", f.getAbsolutePath())
+                        .putString("model_arch", h.architecture)
+                        .putString("model_quant", h.quant);
+            }
+            if (!hasMmproj()) {
+                File mm = new File(dir, "mmproj.gguf");
+                if (mm.isFile() && mm.length() > 1024) ed.putString("mmproj_path", mm.getAbsolutePath());
+            }
+            if (!prefs.contains("model_backend")) ed.putString("model_backend", "GPU");
+            ed.apply();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     /** Registers a file the downloader already checked. */
     public void adoptDownloaded(File f) {
         try {
-            GgufHeader h = GgufHeader.parse(head(f, 1 << 20));
+            GgufHeader h = GgufHeader.parse(head(f, HEAD_BYTES));
             if (!h.ok) return;
             prefs.edit().putString("model_path", f.getAbsolutePath())
                     .putString("model_arch", h.architecture)

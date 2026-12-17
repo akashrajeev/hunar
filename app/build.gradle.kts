@@ -69,6 +69,9 @@ dependencies {
     // llama.cpp is recorded in the README and in ModelSpec.
     implementation(platform("io.github.whyisitworking:llamabro-bom:2.4.0-alpha"))
     implementation("io.github.whyisitworking:llamabro")
+    // Optional native backends, so DevicePolicy.Prefer(Gpu) / Prefer(Npu) can actually be honoured.
+    implementation("io.github.whyisitworking:llamabro-opencl")
+    implementation("io.github.whyisitworking:llamabro-hexagon")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.yaml:snakeyaml:2.2")
 }

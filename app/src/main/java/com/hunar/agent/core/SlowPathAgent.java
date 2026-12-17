@@ -1,17 +1,19 @@
 package com.hunar.agent.core;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * The bounded slow path: at most five actions, one JSON action per model turn,
- * and it stops on ambiguity instead of tapping something plausible.
+ * The bounded slow path: at most five actions for a guard, up to eighteen for learning an unseen
+ * job, one JSON action per model turn, and it stops on ambiguity, on a loop, or on anything that
+ * looks like payment instead of tapping something plausible.
  */
 public final class SlowPathAgent {
     public static final int MAX_ACTIONS = 5;
     /** A job being learned walks further than a guard being compiled: a flow is not five taps. */
-    public static final int MAX_LEARN_ACTIONS = 14;
+    public static final int MAX_LEARN_ACTIONS = 18;
 
     public static final class Result {
         public boolean ok;
@@ -20,6 +22,10 @@ public final class SlowPathAgent {
         public String transcript = "";
         /** True when the model said the job was finished rather than running out of moves. */
         public boolean reachedGoal;
+        /** True when the walk ended at a payment / sensitive screen or action, before touching it. */
+        public boolean blockedBySafety;
+        /** What the planner wants a person to answer (login, CAPTCHA, OTP, ambiguity). */
+        public String askUser = "";
         /** Every action that actually ran, in order, in the shape a skill can be written from. */
         public final List<RecordedStep> recorded = new ArrayList<RecordedStep>();
     }
@@ -39,9 +45,22 @@ public final class SlowPathAgent {
             return r;
         }
         StringBuilder log = new StringBuilder();
+        List<String> history = new ArrayList<String>();
+        Map<String, Integer> seen = new HashMap<String, Integer>();
         for (int i = 0; i < maxActions; i++) {
             PruneResult t = ui.snapshot();
-            String prompt = buildPrompt(goal, t, i, maxActions);
+
+            // Hard stop before the model is even asked: a payment or checkout screen ends the walk.
+            String pay = SafetyGate.paymentScreenSignal(t);
+            if (pay != null) {
+                r.blockedBySafety = true;
+                r.failure = new FailureRecord(FailureRecord.SAFETY_BLOCKED, "",
+                        SafetyGate.BLOCK_HEADLINE + " (payment screen reached: \"" + pay + "\")");
+                r.transcript = log.toString();
+                return r;
+            }
+
+            String prompt = buildPrompt(goal, t, i, maxActions, history);
             String reply;
             try {
                 reply = engine.complete(prompt, 512);
@@ -56,28 +75,54 @@ public final class SlowPathAgent {
                 r.transcript = log.toString();
                 return r;
             }
-            String name = Y.str(action, "action", "");
+            String name = Y.str(action, "action", "").trim().toLowerCase();
+            if ("done".equals(name)) {
+                r.ok = true;
+                r.reachedGoal = true;
+                r.failure = null;
+                r.transcript = log.toString();
+                return r;
+            }
             if ("give_up".equals(name) || name.isEmpty()) {
                 r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "model stopped: " + Y.str(action, "why", name));
                 r.transcript = log.toString();
                 return r;
             }
-            if ("done".equals(name)) {
-                r.reachedGoal = true;
-                r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "model stopped: " + Y.str(action, "why", name));
+            if ("ask_user".equals(name)) {
+                String why = Y.str(action, "why", Y.str(action, "question", "the planner needs a person for this step"));
+                r.askUser = why;
+                r.failure = new FailureRecord(FailureRecord.ASK_USER, "", why);
                 r.transcript = log.toString();
                 return r;
             }
-            ActionSpec a = toActionSpec(action);
+            ActionSpec a = toActionSpec(action, t);
+            String key = treeKey(t) + "|" + a.action + "|" + a.describe();
+            Integer times = seen.get(key);
+            if (times != null && times.intValue() >= 2) {
+                r.askUser = "the screen did not change after repeating the same step, so I stopped";
+                r.failure = new FailureRecord(FailureRecord.LOOP_DETECTED, "", r.askUser);
+                r.transcript = log.toString();
+                return r;
+            }
+            seen.put(key, Integer.valueOf(times == null ? 1 : times.intValue() + 1));
+
             // Written down before it runs, from the screen it was chosen against.
             RecordedStep rs = capture(a, t);
-            r.actions++;
+            if (ActionSpec.READ.equals(a.action)) {
+                rs.slot = slotOf(a.value);
+            }
             Interpreter.Outcome o = interpreter.executeSingle(a, skill, slots, ui, l);
             if (!o.ok) {
+                if (o.failure != null && (FailureRecord.CONFIRM_DENIED.equals(o.failure.kind)
+                        || FailureRecord.SAFETY_BLOCKED.equals(o.failure.kind))) {
+                    r.blockedBySafety = true;
+                }
                 r.failure = o.failure;
                 r.transcript = log.toString();
                 return r;
             }
+            r.actions++;
+            history.add((r.actions) + ". " + a.action + " " + shortTarget(a) + " -> ok");
             if (rs.usable()) r.recorded.add(rs);
         }
         r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "hit the " + maxActions + " action bound without finishing");
@@ -85,17 +130,91 @@ public final class SlowPathAgent {
         return r;
     }
 
+    static String slotOf(String value) {
+        if (value == null) return "value";
+        String s = value.trim();
+        if (s.startsWith("{{")) s = s.substring(2);
+        if (s.endsWith("}}")) s = s.substring(0, s.length() - 2);
+        if (s.startsWith("slots.")) s = s.substring(6);
+        return s.isEmpty() ? "value" : s;
+    }
+
+    static String shortTarget(ActionSpec a) {
+        if (a == null) return "";
+        if (a.text != null && !a.text.isEmpty()) return "\"" + a.text + "\"";
+        if (a.value != null && !a.value.isEmpty()) return a.value;
+        if (!a.selector.isEmpty()) return a.selector.describe();
+        if (a.pkg != null) return a.pkg;
+        return "";
+    }
+
+    static String treeKey(PruneResult t) {
+        if (t == null) return "";
+        StringBuilder sb = new StringBuilder(t.pkg);
+        for (PrunedNode n : t.nodes) sb.append('|').append(n.label()).append(n.simpleViewId());
+        return Integer.toHexString(sb.toString().hashCode());
+    }
+
     static ActionSpec toActionSpec(Map<String, Object> m) {
+        return toActionSpec(m, null);
+    }
+
+    static ActionSpec toActionSpec(Map<String, Object> m, PruneResult t) {
         ActionSpec a = new ActionSpec();
-        String name = Y.str(m, "action", "");
+        String name = Y.str(m, "action", "").trim().toLowerCase();
+        if ("extract".equals(name)) name = ActionSpec.READ;
+        if ("scroll_to_find".equals(name)) name = ActionSpec.SCROLL_UNTIL;
+        if ("tap_text".equals(name)) name = ActionSpec.TAP_TEXT;
+        if ("dismiss_dialog".equals(name)) name = ActionSpec.DISMISS_DIALOG;
+        if ("hide_keyboard".equals(name)) name = ActionSpec.HIDE_KEYBOARD;
+        if ("launch_app".equals(name)) name = ActionSpec.LAUNCH_APP;
+        if ("open_url".equals(name)) name = ActionSpec.OPEN_URL;
+        if ("scroll_until".equals(name)) name = ActionSpec.SCROLL_UNTIL;
         a.action = name;
         String viewId = Y.str(m, "view_id", Y.str(m, "id", null));
         String text = Y.str(m, "text", null);
+        String desc = Y.str(m, "desc", Y.str(m, "content_desc", null));
+        String hint = Y.str(m, "hint", null);
+        String index = Y.str(m, "index", null);
+        if (index != null && t != null) {
+            try {
+                PrunedNode n = t.byIdx(Integer.parseInt(index.trim()));
+                if (n != null) {
+                    if (n.text != null && !n.text.trim().isEmpty()) text = n.text.trim();
+                    else if (n.desc != null && !n.desc.trim().isEmpty()) desc = n.desc.trim();
+                    else if (n.hint != null && !n.hint.trim().isEmpty()) hint = n.hint.trim();
+                    else if (!n.viewId.isEmpty()) viewId = n.viewId;
+                }
+            } catch (NumberFormatException ignored) {
+                // not a number; fall through to the other selector fields
+            }
+        }
         if (viewId != null) a.selector = Selector.byViewId(viewId);
+        else if (desc != null) a.selector = Selector.byDesc(desc);
         else if (text != null) a.selector = Selector.byText(text);
+        else if (hint != null) a.selector = Selector.byHint(hint);
         a.text = text;
-        a.value = Y.str(m, "value", null);
         a.timeoutMs = Y.i(m, "timeout_ms", 2500);
+        if (ActionSpec.LAUNCH_APP.equals(name)) {
+            a.pkg = Y.str(m, "package", Y.str(m, "app", Y.str(m, "app_name", Y.str(m, "value", null))));
+            a.selector = new Selector();
+            a.text = null;
+        } else if (ActionSpec.OPEN_URL.equals(name)) {
+            a.value = Y.str(m, "url", Y.str(m, "value", null));
+            a.selector = new Selector();
+        } else if (ActionSpec.READ.equals(name)) {
+            String slot = slotOf(Y.str(m, "save_as", Y.str(m, "slot", Y.str(m, "var", "value"))));
+            a.value = "{{" + slot + "}}";
+        } else {
+            a.value = Y.str(m, "value", null);
+        }
+        if (ActionSpec.SCROLL.equals(name)) {
+            String dir = Y.str(m, "direction", "down").toLowerCase();
+            a.forward = !("up".equals(dir) || "back".equals(dir) || "backward".equals(dir));
+        }
+        if (ActionSpec.SCROLL_UNTIL.equals(name)) {
+            a.tries = Y.i(m, "tries", 4);
+        }
         return a;
     }
 
@@ -107,6 +226,14 @@ public final class SlowPathAgent {
         RecordedStep r = RecordedStep.of(a == null ? "" : a.action);
         if (a == null) return r;
         r.value = a.value;
+        if (ActionSpec.LAUNCH_APP.equals(a.action)) {
+            r.pkg = a.pkg;
+            return r;
+        }
+        if (ActionSpec.OPEN_URL.equals(a.action)) {
+            r.value = a.value;
+            return r;
+        }
         PrunedNode node = null;
         if (t != null && a.selector != null && !a.selector.isEmpty()) node = a.selector.pick(t);
         if (node == null && t != null && a.text != null) {
@@ -139,21 +266,37 @@ public final class SlowPathAgent {
     }
 
     public static String buildPrompt(String goal, PruneResult t, int turn) {
-        return buildPrompt(goal, t, turn, MAX_ACTIONS);
+        return buildPrompt(goal, t, turn, MAX_ACTIONS, null);
     }
 
     public static String buildPrompt(String goal, PruneResult t, int turn, int maxActions) {
+        return buildPrompt(goal, t, turn, maxActions, null);
+    }
+
+    public static String buildPrompt(String goal, PruneResult t, int turn, int maxActions, List<String> history) {
         StringBuilder sb = new StringBuilder();
         sb.append("You are the planner inside an Android automation agent. ");
         sb.append("You see one pruned screen tree. Reply with exactly one JSON object, no prose.\n");
-        sb.append("Allowed: {\"action\":\"tap\",\"view_id\":\"...\"} | {\"action\":\"tap\",\"text\":\"...\"} | ");
-        sb.append("{\"action\":\"type\",\"view_id\":\"...\",\"value\":\"...\"} | {\"action\":\"scroll\"} | ");
-        sb.append("{\"action\":\"back\"} | {\"action\":\"done\"} | {\"action\":\"give_up\",\"why\":\"...\"}\n");
-        sb.append("Rules: only use view ids or text that appear in the tree. ");
-        sb.append("If two rows could be the target, or the goal is unclear, reply give_up. ");
-        sb.append("Never invent ids. Never send, pay or delete.\n");
+        sb.append("Allowed actions:\n");
+        sb.append("{\"action\":\"tap\",\"index\":3} or {\"action\":\"tap\",\"text\":\"Search buses\"} or {\"action\":\"tap\",\"view_id\":\"...\"} or {\"action\":\"tap\",\"desc\":\"...\"}\n");
+        sb.append("{\"action\":\"type\",\"index\":4,\"value\":\"Pune\"} (or use text/view_id instead of index)\n");
+        sb.append("{\"action\":\"launch_app\",\"app\":\"Calculator\"} (any installed app name, e.g. Chrome, Settings, Clock, Calculator)\n");
+        sb.append("{\"action\":\"open_url\",\"url\":\"https://www.redbus.in\"}\n");
+        sb.append("{\"action\":\"scroll\",\"direction\":\"down\"} or {\"action\":\"scroll_to_find\",\"text\":\"...\"}\n");
+        sb.append("{\"action\":\"back\"} | {\"action\":\"home\"} | {\"action\":\"hide_keyboard\"} | {\"action\":\"wait\"}\n");
+        sb.append("{\"action\":\"extract\",\"index\":3,\"save_as\":\"result\"} (saves that row's words for a later step)\n");
+        sb.append("{\"action\":\"ask_user\",\"why\":\"...\"} | {\"action\":\"done\"} | {\"action\":\"give_up\",\"why\":\"...\"}\n");
+        sb.append("Rules: only use indices, view ids or text that appear in the tree. ");
+        sb.append("If two rows could be the target, or the goal is unclear, reply ask_user. ");
+        sb.append("If the screen asks for login, OTP, CAPTCHA, Card/UPI details or payment, reply done (if the goal is reached) or ask_user. ");
+        sb.append("Reduce the number of steps: tap a search box, type, then tap search. ");
+        sb.append("Never tap Pay, Proceed to Pay, UPI, Card, Netbanking, Confirm Booking, Place Order or Book Now. Never invent ids.\n");
         sb.append("Goal: ").append(goal).append('\n');
         sb.append("Turn: ").append(turn + 1).append(" of ").append(maxActions).append('\n');
+        if (history != null && !history.isEmpty()) {
+            sb.append("Steps already done on this job (do not repeat them):\n");
+            for (String h : history) sb.append(h).append('\n');
+        }
         sb.append("Tree:\n").append(t == null ? "(no screen)" : t.promptText()).append('\n');
         return sb.toString();
     }

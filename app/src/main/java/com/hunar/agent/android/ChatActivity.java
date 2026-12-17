@@ -1,6 +1,9 @@
 package com.hunar.agent.android;
 
 import android.app.Activity;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
@@ -17,6 +20,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import com.hunar.agent.core.EngineStatus;
 import com.hunar.agent.core.TraceEvent;
@@ -46,6 +50,7 @@ public final class ChatActivity extends Activity implements Agent.Observer {
     private final Set<String> expanded = new HashSet<String>();
     private final Set<String> spoken = new HashSet<String>();
     private EditText fixField;
+    private TextView stopBtn;
 
     @Override
     protected void onCreate(Bundle b) {
@@ -139,6 +144,17 @@ public final class ChatActivity extends Activity implements Agent.Observer {
             }
         });
         head.addView(runs);
+        stopBtn = Ui.sans(this, "Stop", 12.5f, Tokens.RED);
+        stopBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        stopBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 0), Ui.dp(this, 8));
+        stopBtn.setVisibility(View.GONE);
+        stopBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                agent.cancel();
+                micState.setText("Stopping at the next safe point.");
+            }
+        });
+        head.addView(stopBtn);
         root.addView(head);
         engineNote = Ui.sans(this, "", 11.5f, Tokens.GRAY);
         engineNote.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 18), Ui.dp(this, 8));
@@ -282,6 +298,7 @@ public final class ChatActivity extends Activity implements Agent.Observer {
                 || "learning".equals(agent.status) || "harness".equals(agent.status);
         if (active) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (stopBtn != null) stopBtn.setVisibility(active ? View.VISIBLE : View.GONE);
         if (engineNote != null) {
             ModelStore ms = new ModelStore(this);
             String state = EngineStatus.NOT_ATTACHED;
@@ -314,7 +331,7 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         }
         if (currentRun != null) thread.addView(runBlock(currentRun, buf, true));
         if ("running".equals(agent.status) || "compiling".equals(agent.status)
-                || "learning".equals(agent.status)) {
+                || "learning".equals(agent.status) || "harness".equals(agent.status)) {
             thread.addView(sayBlock(agent.statusDetail == null ? "Working on it." : agent.statusDetail));
         }
         scroll.post(new Runnable() {
@@ -340,7 +357,7 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         for (TraceEvent e : events) {
             if (TraceEvent.SAY.equals(e.kind)) say = e.detail;
             else if (TraceEvent.SUMMARY.equals(e.kind)) summary = e;
-            else if (TraceEvent.ACTION.equals(e.kind) || TraceEvent.GUARD.equals(e.kind)) {
+            else if (TraceEvent.ACTION.equals(e.kind) || TraceEvent.GUARD.equals(e.kind) || TraceEvent.TOOL.equals(e.kind)) {
                 steps.add(e);
                 if (TraceEvent.GUARD.equals(e.kind)) loud = true;
             } else if (TraceEvent.PAUSE.equals(e.kind)) {
@@ -360,7 +377,10 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         if (say != null) block.addView(sayBlock(say));
         if (boundNote != null) block.addView(sayBlock(boundNote));
         if (open) {
-            for (TraceEvent e : steps) block.addView(stepRow(e));
+            for (TraceEvent e : steps) {
+                if (TraceEvent.TOOL.equals(e.kind)) block.addView(toolCard(e));
+                else block.addView(stepRow(e));
+            }
         }
         if (summary != null) {
             block.addView(summaryLine(runId, summary, open));
@@ -415,10 +435,14 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         card.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 14));
 
         LinearLayout top = Ui.row(this);
-        TextView n = Ui.sans(this, s.modelConsulted ? "Slow attempt" : "Replay", 15f, Tokens.WHITE);
+        boolean harness = "harness".equals(s.path);
+        String title = harness ? "Harness" : (s.modelConsulted ? "Slow attempt" : "Replay");
+        TextView n = Ui.sans(this, title, 15f, Tokens.WHITE);
         n.setTypeface(Typeface.DEFAULT_BOLD);
         top.addView(n, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        top.addView(Ui.chip(this, s.modelConsulted ? "slow path \u00b7 model" : "replay \u00b7 no model",
+        String chipText = harness ? "harness \u00b7 Qwen 3.5 4B"
+                : (s.modelConsulted ? "slow path \u00b7 model" : "replay \u00b7 no model");
+        top.addView(Ui.chip(this, chipText,
                 s.modelConsulted ? Tokens.ORANGE_DARK : Tokens.NAVY,
                 s.modelConsulted ? Tokens.SAND : Tokens.ICE, 0));
         card.addView(top);
@@ -427,7 +451,9 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         LinearLayout nums = Ui.row(this);
         nums.addView(bigNumber(s.modelConsulted ? String.valueOf(s.promptChars) : "0",
                 s.modelConsulted ? "chars to the model" : "tokens"), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        nums.addView(bigNumber(String.valueOf(s.guardsFired), s.guardsFired == 1 ? "guard" : "guards"),
+        String secondLabel = harness ? (s.guardsFired == 1 ? "tool call" : "tool calls")
+                : (s.guardsFired == 1 ? "guard" : "guards");
+        nums.addView(bigNumber(String.valueOf(s.guardsFired), secondLabel),
                 Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         card.addView(nums);
 
@@ -439,8 +465,10 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         } catch (NumberFormatException ignored) {
             // no screen count, say nothing rather than "0 rows"
         }
-        foot.addView(Ui.sans(this, s.stepId + " steps  \u00b7  screen read " + (rows == 1 ? "1 row" : rows + " rows"),
-                11.5f, Tokens.ICE), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        String footText = harness
+                ? (s.stepId + (s.stepId.equals("1") ? " tool turn" : " tool turns") + "  \u00b7  model unloaded after")
+                : (s.stepId + " steps  \u00b7  screen read " + (rows == 1 ? "1 row" : rows + " rows"));
+        foot.addView(Ui.sans(this, footText, 11.5f, Tokens.ICE), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         foot.addView(Ui.chip(this, s.ok ? "passed" : "stopped",
                 s.ok ? Tokens.GREEN : Tokens.RED,
                 s.ok ? Tokens.ICE : Tokens.DANGER_TINT, 0));
@@ -479,6 +507,70 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         LinearLayout.LayoutParams lp = Ui.lp(Ui.dp(this, 34), Ui.dp(this, 34));
         t.setLayoutParams(lp);
         return t;
+    }
+
+    /** One structured tool call: name, network badge, latency, args, result, and code with Copy. */
+    private View toolCard(final TraceEvent e) {
+        LinearLayout card = Ui.column(this);
+        card.setBackground(Ui.bg(this, Tokens.WHITE, 0, 14));
+        card.setElevation(Ui.dp(this, 1));
+        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+
+        LinearLayout top = Ui.row(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView name = Ui.mono(this, e.action == null ? "tool" : e.action, 13f, Tokens.NAVY);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(name, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        boolean fetch = "fetch".equals(e.net);
+        top.addView(Ui.chip(this, fetch ? "NET: FETCH" : "NET: NONE",
+                fetch ? Tokens.ORANGE_DARK : Tokens.SLATE, fetch ? Tokens.SAND : Tokens.ICE, 0));
+        TextView ms = Ui.mono(this, "  " + e.latencyMs + " ms", 10.5f, Tokens.GRAY);
+        top.addView(ms);
+        card.addView(top);
+
+        if (e.target != null && !e.target.isEmpty()) {
+            card.addView(Ui.vspace(this, 5));
+            card.addView(Ui.sans(this, e.target, 11.5f, Tokens.GRAY));
+        }
+        if (e.detail != null && !e.detail.isEmpty()) {
+            card.addView(Ui.vspace(this, 4));
+            card.addView(Ui.sans(this, e.detail, 12.5f, e.ok ? Tokens.SLATE : Tokens.RED));
+        }
+        if (e.code != null && !e.code.isEmpty()) {
+            card.addView(Ui.vspace(this, 8));
+            CodeView code = new CodeView(this);
+            code.setBackground(Ui.bg(this, Tokens.ICE, 0, 12));
+            code.setText(e.code);
+            card.addView(code, Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 240)));
+            card.addView(Ui.vspace(this, 8));
+            LinearLayout row = Ui.row(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            final TextView copy = Ui.sans(this, "Copy code", 12.5f, Tokens.WHITE);
+            copy.setTypeface(Typeface.DEFAULT_BOLD);
+            copy.setGravity(Gravity.CENTER);
+            copy.setBackground(Ui.bg(this, Tokens.NAVY, 0, 14));
+            copy.setPadding(Ui.dp(this, 16), Ui.dp(this, 9), Ui.dp(this, 16), Ui.dp(this, 9));
+            copy.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(ClipData.newPlainText("Hunar code", e.code));
+                        copy.setText("Copied");
+                        Toast.makeText(ChatActivity.this, "Code copied", Toast.LENGTH_SHORT).show();
+                    }
+                }
+            });
+            row.addView(copy);
+            String meta = (e.language == null || e.language.isEmpty() ? "code" : e.language)
+                    + (e.filename == null || e.filename.isEmpty() ? "" : "  \u00b7  workspace/" + e.filename);
+            TextView f = Ui.sans(this, "  " + meta, 11.5f, Tokens.GRAY);
+            row.addView(f, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            card.addView(row);
+        }
+        LinearLayout.LayoutParams lp = Ui.lp(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, Ui.dp(this, 4), 0, Ui.dp(this, 4));
+        card.setLayoutParams(lp);
+        return card;
     }
 
     private View stepRow(TraceEvent e) {

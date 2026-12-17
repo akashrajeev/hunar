@@ -8,6 +8,7 @@ import android.util.Log;
 
 import com.hunar.agent.core.FailureRecord;
 import com.hunar.agent.core.GuardPatch;
+import com.hunar.agent.core.HarnessLoop;
 import com.hunar.agent.core.HeuristicCompiler;
 import com.hunar.agent.core.Interpreter;
 import com.hunar.agent.core.Json;
@@ -22,6 +23,8 @@ import com.hunar.agent.core.SkillPatch;
 import com.hunar.agent.core.SkillSynthesizer;
 import com.hunar.agent.core.SkillYaml;
 import com.hunar.agent.core.SlowPathAgent;
+import com.hunar.agent.core.ToolRegistry;
+import com.hunar.agent.core.TraceEvent;
 import com.hunar.agent.core.Y;
 
 import java.util.ArrayList;
@@ -157,13 +160,120 @@ public final class Agent {
                     + "\". Tell me which one and I will run it.");
             return;
         }
-        if (m.skill != null) {
-            String phrase = m.skill.phrases.isEmpty() ? m.skill.title : m.skill.phrases.get(0);
-            say("That sounds closest to \"" + m.skill.title + "\". If that is the one, say \""
-                    + phrase + "\", or tap Teach and I will walk a new one.");
-            return;
-        }
-        say("I do not have a job for that yet. Tap Teach and I will try it once on this app, then write down what worked.");
+        // No saved skill fits: hand the sentence to the on-device harness (chat, tools, web, code,
+        // or a hand-off to automate_phone). The model is the compiler here, not the fast path.
+        harness(said);
+    }
+
+    /** Stops a running harness or slow-path walk at the next safe point. */
+    public void cancel() {
+        cancelRequested = true;
+        statusDetail = "stopping...";
+        notifyObservers();
+    }
+
+    public volatile boolean cancelRequested;
+
+    private final java.util.List<Map<String, Object>> conversation = new ArrayList<Map<String, Object>>();
+
+    /** The all-in-one harness: chat, code, live web, memory and skills through Qwen 3.5 4B. */
+    public void harness(final String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        final String said = text.trim();
+        io.execute(new Runnable() {
+            public void run() {
+                HunarAccessibilityService svc = HunarAccessibilityService.get();
+                String kind = engine.kind();
+                if (kind == null || kind.isEmpty() || EngineManager.K_STUB.equals(kind)) {
+                    say("Chat, web and tools need the local Qwen model. Open Model and attach or download one; "
+                            + "saved skills still run on the fast path without it.");
+                    return;
+                }
+                final String runId = "harness-" + System.currentTimeMillis();
+                final long started = System.currentTimeMillis();
+                status = "harness";
+                statusDetail = "thinking with Qwen 3.5 4B";
+                cancelRequested = false;
+                keepAwake(svc, true);
+                notifyObservers();
+                HarnessLoop.Result res = null;
+                String failure = "";
+                try {
+                    engine.load();
+                    ToolRegistry reg = HarnessTools.build(ctx, Agent.this);
+                    res = HarnessLoop.run(engine.engine(), reg, said, conversation, repo.userMemory(), repo.deviceMemory(),
+                            HarnessLoop.MAX_TOOL_TURNS, new HarnessLoop.Listener() {
+                                public void onToolEvent(com.hunar.agent.core.TraceEvent ev) {
+                                    com.hunar.agent.core.TraceEvent e = new com.hunar.agent.core.TraceEvent(TraceEvent.TOOL,
+                                            ev.stepId, ev.action, ev.target, ev.result, ev.ok, ev.latencyMs);
+                                    e.runId = runId;
+                                    e.net = ev.net;
+                                    e.detail = ev.detail;
+                                    e.code = ev.code;
+                                    e.language = ev.language;
+                                    e.filename = ev.filename;
+                                    thread.add(e);
+                                    notifyObservers();
+                                }
+                            }, new HarnessLoop.Cancel() {
+                                public boolean cancelled() { return cancelRequested; }
+                            });
+                } catch (Exception e) {
+                    String why = e.getMessage();
+                    failure = "The model could not start: " + (why == null || why.trim().isEmpty() ? "unknown error" : why);
+                } finally {
+                    engine.unload();
+                    keepAwake(svc, false);
+                }
+                if (res == null) {
+                    say(failure);
+                    status = "idle";
+                    statusDetail = "";
+                    cancelRequested = false;
+                    notifyObservers();
+                    return;
+                }
+                String answer = res.answer;
+                HarnessLoop.appendExchange(conversation, said, answer);
+                com.hunar.agent.core.TraceEvent say = new com.hunar.agent.core.TraceEvent();
+                say.kind = TraceEvent.SAY;
+                say.runId = runId;
+                say.detail = answer;
+                thread.add(say);
+                com.hunar.agent.core.TraceEvent summary = new com.hunar.agent.core.TraceEvent();
+                summary.kind = TraceEvent.SUMMARY;
+                summary.runId = runId;
+                summary.stepId = String.valueOf(res.toolTurns);
+                summary.detail = "0";
+                summary.ok = !res.cancelled;
+                summary.path = "harness";
+                summary.modelConsulted = true;
+                summary.promptChars = res.promptChars;
+                summary.guardsFired = res.toolTurns;
+                summary.latencyMs = System.currentTimeMillis() - started;
+                thread.add(summary);
+                status = "idle";
+                statusDetail = "";
+                cancelRequested = false;
+                notifyObservers();
+
+                if (res.cancelled) return;
+                if (!res.pendingSkillId.isEmpty() && repo.currentYaml(res.pendingSkillId) != null) {
+                    runSkill(res.pendingSkillId, defaultSlots(res.pendingSkillId));
+                    return;
+                }
+                if (!res.pendingGoal.isEmpty()) {
+                    SkillRouter.Match m = route(res.pendingGoal);
+                    if (m.confident()) {
+                        Map<String, String> slots = defaultSlots(m.skill.id);
+                        if (slots.containsKey("body")) slots.put("body", res.pendingGoal);
+                        runSkill(m.skill.id, slots);
+                    } else {
+                        learn(res.pendingGoal);
+                    }
+                }
+            }
+        });
     }
 
     public static final String LEARN_WORD = "learn";

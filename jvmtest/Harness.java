@@ -48,6 +48,7 @@ public final class Harness {
         testBookingPrimitives();
         testSlotAsk();
         testOvernightCore();
+        testHarnessLoop();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
@@ -1373,6 +1374,149 @@ public final class Harness {
                 "on_fail", Y.map("action", "halt_notify_and_rollback"));
         Interpreter.Outcome homeOut = new Interpreter().run(new SkillDoc(homeSkill), new HashMap<String, String>(), homeUi, new Silent());
         check("actions: home + wait run on the fast path", homeOut.ok && homed[0], homeOut.trace.toString());
+    }
+
+    // ---------- all-in-one harness: tools, web parsing, loop ----------
+
+    static final class PromptEngine implements InferenceEngine {
+        final String[] replies;
+        final List<String> prompts = new ArrayList<String>();
+        int at;
+        PromptEngine(String[] replies) { this.replies = replies; }
+        public String name() { return "prompt-recorder"; }
+        public void load() { }
+        public String complete(String prompt, int maxTokens) {
+            prompts.add(prompt);
+            return at < replies.length ? replies[at++] : "{\"tool\":\"answer_user\",\"args\":{\"answer\":\"out of turns\"}}";
+        }
+        public void close() { }
+        public boolean isLoaded() { return true; }
+        public long loadMillis() { return 1; }
+        public double tokensPerSecond() { return 10; }
+        public int tokenCeiling() { return 2048; }
+    }
+
+    static ToolRegistry fakeRegistry() {
+        ToolRegistry reg = new ToolRegistry();
+        reg.register(new ToolSpec("answer_user", "answer", ToolSpec.NET_NONE, "{\"answer\":\"...\"}"), new ToolRegistry.Handler() {
+            public ToolResult call(Map<String, Object> args) { return ToolResult.of(Y.str(args, "answer", "")); }
+        });
+        reg.register(new ToolSpec("web_search", "search", ToolSpec.NET_FETCH, "{\"query\":\"...\"}"), new ToolRegistry.Handler() {
+            public ToolResult call(Map<String, Object> args) {
+                ToolResult r = ToolResult.of("Search results for \"" + Y.str(args, "query", "") + "\":\n1. Example\nhttps://example.com\nAn example result.");
+                r.preview = "1 results for \"q\" - top: Example";
+                return r;
+            }
+        });
+        reg.register(new ToolSpec("write_code", "code", ToolSpec.NET_NONE, "{\"language\":\"...\",\"filename\":\"...\",\"code\":\"...\"}"), new ToolRegistry.Handler() {
+            public ToolResult call(Map<String, Object> args) {
+                ToolResult r = new ToolResult();
+                r.code = Y.str(args, "code", "");
+                r.language = Y.str(args, "language", "");
+                r.filename = Y.str(args, "filename", "");
+                r.output = "Saved workspace/" + r.filename;
+                r.preview = "Saved workspace/" + r.filename;
+                r.say = "Here is the code.";
+                return r;
+            }
+        });
+        reg.register(new ToolSpec("automate_phone", "automate", ToolSpec.NET_NONE, "{\"goal\":\"...\"}"), new ToolRegistry.Handler() {
+            public ToolResult call(Map<String, Object> args) {
+                ToolResult r = ToolResult.of("Handing off: " + Y.str(args, "goal", ""));
+                r.finish = true;
+                r.say = "I'll handle that on the phone now: " + Y.str(args, "goal", "");
+                return r;
+            }
+        });
+        return reg;
+    }
+
+    static void testHarnessLoop() {
+        // Web search tool call, then a grounded answer; the NET: FETCH badge rides on the event.
+        PromptEngine e1 = new PromptEngine(new String[]{
+                "{\"tool\":\"web_search\",\"args\":{\"query\":\"today gold price\"}}",
+                "{\"tool\":\"answer_user\",\"args\":{\"answer\":\"Gold is around the quoted level.\"}}"});
+        final List<TraceEvent> events = new ArrayList<TraceEvent>();
+        List<Map<String, Object>> convo = new ArrayList<Map<String, Object>>();
+        HarnessLoop.Result r1 = HarnessLoop.run(e1, fakeRegistry(), "what is today's gold price?",
+                convo, "Name: Akash. Prefers short answers.", "Phone: ADY-LX9", HarnessLoop.MAX_TOOL_TURNS,
+                new HarnessLoop.Listener() { public void onToolEvent(TraceEvent ev) { events.add(ev); } }, null);
+        eq("harness: one tool call was recorded", Integer.valueOf(1), Integer.valueOf(r1.toolTurns));
+        eq("harness: the tool event is web_search", "web_search", events.isEmpty() ? "" : events.get(0).action);
+        eq("harness: the search event carries NET: FETCH", "fetch", events.isEmpty() ? "" : events.get(0).net);
+        check("harness: the final answer is the model's answer", r1.answer.contains("Gold is around"), r1.answer);
+        check("harness: the prompt lists tools, memory and the user sentence",
+                e1.prompts.get(0).contains("web_search") && e1.prompts.get(0).contains("Name: Akash")
+                        && e1.prompts.get(0).contains("what is today's gold price?"), e1.prompts.get(0));
+        check("harness: the second turn sees the tool observation",
+                e1.prompts.size() > 1 && e1.prompts.get(1).contains("Observation from web_search"), e1.prompts.toString());
+
+        // write_code returns code + metadata and ends the turn.
+        PromptEngine e2 = new PromptEngine(new String[]{
+                "{\"tool\":\"write_code\",\"args\":{\"language\":\"python\",\"filename\":\"avg.py\",\"code\":\"print(1)\"}}"});
+        HarnessLoop.Result code = HarnessLoop.run(e2, fakeRegistry(), "write python", convo, "", "", 6, null, null);
+        check("harness: write_code returns the code and filename",
+                "print(1)".equals(code.code) && "avg.py".equals(code.filename) && "python".equals(code.language)
+                        && !code.answer.isEmpty(), code.answer + " " + code.filename);
+
+        // An unknown tool becomes an observation, not a crash; the next prompt says what happened.
+        PromptEngine e3 = new PromptEngine(new String[]{
+                "{\"tool\":\"nope\",\"args\":{}}",
+                "{\"tool\":\"answer_user\",\"args\":{\"answer\":\"Recovered.\"}}"});
+        HarnessLoop.Result unknown = HarnessLoop.run(e3, fakeRegistry(), "try a bad tool", convo, "", "", 6, null, null);
+        check("harness: an unknown tool is reported back to the model",
+                "Recovered.".equals(unknown.answer) && e3.prompts.size() > 1
+                        && e3.prompts.get(1).contains("no tool called"), e3.prompts.toString());
+
+        // Plain prose (not JSON) is a fine answer, with markdown fences stripped.
+        PromptEngine e4 = new PromptEngine(new String[]{"```\nHello there, I am Hunar.\n```"});
+        HarnessLoop.Result prose = HarnessLoop.run(e4, fakeRegistry(), "hi", convo, "", "", 6, null, null);
+        eq("harness: prose reply is used as the answer with fences stripped", "Hello there, I am Hunar.", prose.answer);
+
+        // A cancelled turn stops before calling the model.
+        PromptEngine e5 = new PromptEngine(new String[]{"{\"tool\":\"answer_user\",\"args\":{\"answer\":\"never\"}}"});
+        HarnessLoop.Result cancelled = HarnessLoop.run(e5, fakeRegistry(), "stop", convo, "", "", 6, null, new HarnessLoop.Cancel() {
+            public boolean cancelled() { return true; }
+        });
+        check("harness: cancel stops before the model is called", cancelled.cancelled && e5.prompts.isEmpty(), cancelled.answer);
+
+        // automate_phone hands the goal back to Agent.
+        PromptEngine e6 = new PromptEngine(new String[]{
+                "{\"tool\":\"automate_phone\",\"args\":{\"goal\":\"Book a bus ticket from Pune to Bengaluru for tomorrow\"}}"});
+        HarnessLoop.Result handoff = HarnessLoop.run(e6, fakeRegistry(), "book a bus", convo, "", "", 6, null, null);
+        check("harness: automate_phone returns a pending goal",
+                handoff.pendingGoal.contains("Pune to Bengaluru") && handoff.answer.contains("on the phone"), handoff.pendingGoal);
+        check("harness: the tool loop is capped at six turns", HarnessLoop.MAX_TOOL_TURNS == 6, "");
+
+        // Rolling history keeps only the most recent exchanges.
+        List<Map<String, Object>> rolling = new ArrayList<Map<String, Object>>();
+        for (int i = 0; i < 6; i++) HarnessLoop.appendExchange(rolling, "u" + i, "a" + i);
+        eq("harness: rolling history is bounded", Integer.valueOf(HarnessLoop.MAX_HISTORY_MESSAGES), Integer.valueOf(rolling.size()));
+        eq("harness: rolling history keeps the newest exchange", "a5", Y.str(rolling.get(rolling.size() - 1), "content", ""));
+
+        // Web parsing: readable text, entity decoding, results with redirect URLs.
+        String html = "<html><head><style>body{color:red}</style><script>alert(1)</script></head><body><h1>Hi &amp; welcome</h1><p>First&nbsp;line.</p><p>Second &lt;line&gt;.</p></body></html>";
+        String text = WebTools.toReadableText(html, 3000);
+        check("web: scripts and styles are stripped", !text.contains("alert") && !text.contains("color:red"), text);
+        check("web: entities are decoded", text.contains("Hi & welcome") && text.contains("Second <line>."), text);
+        String capped = WebTools.toReadableText("<p>" + new String(new char[5000]).replace('\0', 'a') + "</p>", 100);
+        check("web: fetched text is capped", capped.length() < 140 && capped.contains("shortened"), "len=" + capped.length());
+        String ddg = "<div class=\"result\"><a rel=\"nofollow\" class=\"result__a\" href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fgold&amp;rut=abc\">Gold <b>price</b> today</a>"
+                + "<a class=\"result__snippet\" href=\"x\">Live gold rate is <b>72,000</b> per 10g.</a></div>";
+        List<String[]> hits = WebTools.parseSearchResults(ddg, 5);
+        check("web: search results parse title, url and snippet",
+                hits.size() == 1 && "https://example.com/gold".equals(hits.get(0)[1])
+                        && hits.get(0)[0].contains("Gold price today") && hits.get(0)[2].contains("72,000"), hits.isEmpty() ? "none" : hits.get(0)[0] + " " + hits.get(0)[1]);
+        check("web: the search URL encodes the query", WebTools.searchUrl("gold price").endsWith("q=gold+price"), WebTools.searchUrl("gold price"));
+        check("web: formatted results carry numbered lines", WebTools.formatResults(hits).startsWith("1. Gold"), WebTools.formatResults(hits));
+
+        // A tool that throws comes back as a failed result, not an exception out of the loop.
+        ToolRegistry bad = new ToolRegistry();
+        bad.register(new ToolSpec("boom", "always fails", ToolSpec.NET_NONE, "{}"), new ToolRegistry.Handler() {
+            public ToolResult call(Map<String, Object> args) { throw new IllegalStateException("kaboom"); }
+        });
+        ToolResult boom = bad.call("boom", new LinkedHashMap<String, Object>());
+        check("tools: a throwing handler becomes a failed result", !boom.ok && boom.output.contains("kaboom"), boom.output);
     }
 
 }

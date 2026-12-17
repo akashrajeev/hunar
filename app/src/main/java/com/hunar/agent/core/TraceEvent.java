@@ -14,6 +14,8 @@ public final class TraceEvent {
     public static final String VISION = "vision";
     public static final String SAY = "say";
     public static final String SUMMARY = "summary";
+    /** One structured tool call in the all-in-one harness. */
+    public static final String TOOL = "tool";
 
     public String kind = ACTION;
     public String runId = "";
@@ -31,6 +33,12 @@ public final class TraceEvent {
     public boolean modelConsulted;
     public int promptChars;
     public int guardsFired;
+
+    /** Tool events: network policy ("none"/"fetch"), generated code and its metadata. */
+    public String net = "";
+    public String code = "";
+    public String language = "";
+    public String filename = "";
 
     public TraceEvent() {}
 

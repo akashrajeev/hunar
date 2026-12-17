@@ -41,9 +41,11 @@ public final class SkillRouter {
         public Candidate runnerUp;
         public int runnerUpScore;
 
-        /** True only when one job clearly wins: a tie is said out loud, never picked. */
+        /** True only when one job clearly wins: a tie or a weak partial match is never picked. */
         public boolean confident() {
-            return skill != null && (runnerUpScore == 0 || score - runnerUpScore >= 20);
+            // A single shared word ("search" in "search the web" vs "Search the inbox") scores 20;
+            // only a full phrase (100+) or every meaningful word (60+) is a real match.
+            return skill != null && score >= 50 && (runnerUpScore == 0 || score - runnerUpScore >= 20);
         }
     }
 

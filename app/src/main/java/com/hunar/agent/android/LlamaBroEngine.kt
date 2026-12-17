@@ -138,11 +138,15 @@ class LlamaBroEngine(
         runBlocking {
             val m = model ?: throw IllegalStateException("no model is loaded")
             val out = StringBuilder()
+            val started = System.currentTimeMillis()
             m
                 .chat(
                     ChatRequest {
                         this.messages = messages
                         sampling { this.maxTokens = maxTokens }
+                        // Qwen 3.5 thinks by default. Hunar asks for one JSON object or one short
+                        // answer, so hidden reasoning only burns minutes on a phone CPU.
+                        reasoning { this.enableThinking = false }
                     },
                 ).collect { event ->
                     when (event) {
@@ -151,6 +155,10 @@ class LlamaBroEngine(
                         else -> Unit
                     }
                 }
+            Log.i(
+                TAG,
+                "ask done in ${System.currentTimeMillis() - started} ms, ${out.length} chars, $tps tok/s, maxTokens=$maxTokens",
+            )
             out.toString()
         }
 

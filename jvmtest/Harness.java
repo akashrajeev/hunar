@@ -1012,6 +1012,11 @@ public final class Harness {
                 m.skill == null ? "" : m.skill.id + " score=" + m.score);
         m = SkillRouter.route("open", skills);
         check("router: one vague word matches nothing", !m.confident(), m.skill == null ? "" : m.skill.id);
+        java.util.List<SkillRouter.Candidate> gmail = new java.util.ArrayList<SkillRouter.Candidate>();
+        gmail.add(SkillRouter.Candidate.of("gmail_search_inbox", "Search the inbox", "Gmail", Y.list("search the inbox")));
+        m = SkillRouter.route("search the web for today's gold price in India", gmail);
+        check("router: one shared word does not hijack a chat question into a skill", !m.confident(),
+                m.skill == null ? "no match" : m.skill.id + " score=" + m.score);
         m = SkillRouter.route("", skills);
         check("router: an empty sentence matches nothing", !m.confident() && m.skill == null, "");
 
@@ -1472,6 +1477,38 @@ public final class Harness {
         PromptEngine e4 = new PromptEngine(new String[]{"```\nHello there, I am Hunar.\n```"});
         HarnessLoop.Result prose = HarnessLoop.run(e4, fakeRegistry(), "hi", convo, "", "", 6, null, null);
         eq("harness: prose reply is used as the answer with fences stripped", "Hello there, I am Hunar.", prose.answer);
+
+        // A language-labelled code fence is routed to write_code without any JSON escaping.
+        PromptEngine eFence = new PromptEngine(new String[]{"Here you go:\n```python csv_avg.py\nprint('hi')\n```\n"});
+        HarnessLoop.Result fenced = HarnessLoop.run(eFence, fakeRegistry(), "write python", convo, "", "", 6, null, null);
+        check("harness: a fenced code reply becomes a write_code result",
+                "print('hi')".equals(fenced.code.trim()) && "csv_avg.py".equals(fenced.filename)
+                        && "python".equals(fenced.language) && fenced.toolTurns == 1, fenced.answer + " " + fenced.filename);
+
+        // A cut-off JSON tool call is reported honestly instead of shown raw.
+        PromptEngine eCut = new PromptEngine(new String[]{"{\"tool\":\"write_code\",\"args\":{\"code\":\"print(1"});
+        HarnessLoop.Result cut = HarnessLoop.run(eCut, fakeRegistry(), "write", convo, "", "", 6, null, null);
+        check("harness: a truncated tool call gives a plain sentence, not raw JSON",
+                cut.answer.contains("ran out of room") && !cut.answer.contains("{\"tool\""), cut.answer);
+        PromptEngine eBare = new PromptEngine(new String[]{"def f():\n    return 1\n"});
+        HarnessLoop.Result bare = HarnessLoop.run(eBare, fakeRegistry(), "write a python function f", convo, "", "", 6, null, null);
+        PromptEngine eWrap = new PromptEngine(new String[]{
+                "{\"tool\":\"answer_user\",\"args\":{\"answer\":\"```python\\nprint(1)\\n```\"}}"});
+        HarnessLoop.Result wrapped = HarnessLoop.run(eWrap, fakeRegistry(), "write a python script", convo, "", "", 6, null, null);
+        check("harness: code wrapped inside an answer_user reply is still shown as code",
+                "print(1)".equals(wrapped.code.trim()) && wrapped.toolTurns == 1, wrapped.answer + " code=" + wrapped.code);
+        check("harness: bare code in a coding request still becomes a write_code result",
+                bare.code.contains("def f():") && "python".equals(bare.language), bare.answer + " lang=" + bare.language);
+        check("harness: coding requests are recognised, chat is not",
+                HarnessLoop.isCodeRequest("write a python script to parse a csv")
+                        && HarnessLoop.isCodeRequest("create a kotlin function to sort a list")
+                        && !HarnessLoop.isCodeRequest("who won the match yesterday")
+                        && !HarnessLoop.isCodeRequest("write a note about today"), "");
+        HarnessLoop.Fence malformed = HarnessLoop.salvageCodeJson(
+                "{\"tool\":\"write_code\",\"args\":{\"language\":\"python\",\"filename\":\"a.py\",\"code\":\"print(\"x\")\\nprint(2)\"}}");
+        check("harness: a malformed write_code JSON still yields clean code",
+                malformed != null && "python".equals(malformed.language) && "a.py".equals(malformed.filename)
+                        && malformed.code.contains("print(\"x\")\nprint(2)"), malformed == null ? "null" : malformed.code);
 
         // A cancelled turn stops before calling the model.
         PromptEngine e5 = new PromptEngine(new String[]{"{\"tool\":\"answer_user\",\"args\":{\"answer\":\"never\"}}"});

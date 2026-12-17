@@ -428,7 +428,7 @@ public final class Agent {
                 summary.runId = runId;
                 summary.stepId = String.valueOf(r.recorded.size());
                 summary.detail = String.valueOf(lastRows[0]);
-                summary.ok = !r.recorded.isEmpty();
+                summary.ok = r.reachedGoal || r.blockedBySafety;
                 summary.path = "slow";
                 summary.modelConsulted = true;
                 summary.latencyMs = System.currentTimeMillis() - startedAt;

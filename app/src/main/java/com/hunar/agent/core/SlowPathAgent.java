@@ -69,6 +69,7 @@ public final class SlowPathAgent {
                 return r;
             }
             log.append("turn ").append(i + 1).append(": ").append(reply == null ? "" : reply.trim()).append('\n');
+            if (l != null) l.trace("slow " + (i + 1) + " -> " + (reply == null ? "" : reply.trim()));
             Map<String, Object> action = Json.parseObjectLoose(reply);
             if (action == null) {
                 r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "model did not return a JSON action");
@@ -310,6 +311,9 @@ public final class SlowPathAgent {
         sb.append("Reduce the number of steps: tap a search box, type, then tap search. ");
         sb.append("Never tap Pay, Proceed to Pay, UPI, Card, Netbanking, Confirm Booking, Place Order or Book Now. Never invent ids.\n");
         sb.append("Goal: ").append(goal).append('\n');
+        sb.append("Start now with the first action JSON.\n");
+        sb.append("If the goal is a booking or search that lives on a website and no app is open for it, start with open_url to that site (for bus tickets use https://www.redbus.in).\n");
+        sb.append("Reply done only when the whole goal is achieved (for a booking: only when the payment or checkout page is showing). Opening the app or website is just the first step, not done.\n");
         sb.append("Turn: ").append(turn + 1).append(" of ").append(maxActions).append('\n');
         if (history != null && !history.isEmpty()) {
             sb.append("Steps already done on this job (do not repeat them):\n");

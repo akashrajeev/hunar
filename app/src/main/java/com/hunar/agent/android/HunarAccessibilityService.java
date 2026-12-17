@@ -146,6 +146,8 @@ public final class HunarAccessibilityService extends AccessibilityService {
         long quiet = SystemClock.uptimeMillis() - lastEventAt;
         pr.quietMs = quiet;
         pr.settled = quiet >= QUIET_MS;
+        Log.i(TAG, "snapshot raw=" + pr.rawNodeCount + " pruned=" + pr.prunedCount() + " ms=" + pr.tookMs
+                + " chars=" + pr.promptChars() + " settled=" + pr.settled);
         return pr;
     }
 

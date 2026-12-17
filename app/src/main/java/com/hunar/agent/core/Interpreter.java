@@ -344,6 +344,12 @@ public final class Interpreter {
             String url = SlotBinder.fill(a.value, slots);
             if (url == null || url.trim().isEmpty()) return new Err(FailureRecord.UNKNOWN, id, "no address to open");
             if (!ui.openUrl(url.trim())) return new Err(FailureRecord.TARGET_NOT_FOUND, id, "nothing on this phone would open " + url.trim());
+            // Give the browser a chance to come to the front and stop loading before the next screen
+            // read: an immediate snapshot would still show the screen we just left.
+            Condition idle = new Condition();
+            idle.name = Conditions.IDLE;
+            idle.timeoutMs = 4000;
+            ui.waitFor(idle, 4000);
             return null;
         }
         if (ActionSpec.SCROLL_UNTIL.equals(act)) {

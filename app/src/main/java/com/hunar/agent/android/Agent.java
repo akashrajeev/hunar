@@ -64,6 +64,9 @@ public final class Agent {
     public volatile String stagedWhy = "";
     public volatile int stagedVersion;
     public volatile String activeSkillId = "";
+    /** Set when a job cannot start until the person gives one value, such as a one-time code. */
+    public volatile String waitingSlot = "";
+    private volatile String waitingSkillId = "";
     public final java.util.List<com.hunar.agent.core.TraceEvent> thread =
             new java.util.concurrent.CopyOnWriteArrayList<com.hunar.agent.core.TraceEvent>();
     public volatile String lastImagePath = "";
@@ -118,6 +121,16 @@ public final class Agent {
         thread.add(turn);
         notifyObservers();
 
+        if (!waitingSlot.isEmpty() && "needs_value".equals(status)) {
+            String slot = waitingSlot;
+            String id = waitingSkillId;
+            Map<String, String> slots = defaultSlots(id);
+            slots.put(slot, said);
+            waitingSlot = "";
+            waitingSkillId = "";
+            runSkill(id, slots);
+            return;
+        }
         if ("staged".equals(status)
                 && SkillRepo.KIND_CREATE.equals(Y.str(repo.pendingMeta(activeSkillId), "kind", ""))) {
             say("That new job is waiting on the card. Tap Keep if it looks right, or Discard.");
@@ -437,6 +450,18 @@ public final class Agent {
 
                 final String runId = "run-" + System.currentTimeMillis();
                 SkillDoc skill = repo.current(skillId);
+                List<String> missing = com.hunar.agent.core.SlotBinder.missingRequired(skill.slots(), slots);
+                if (!missing.isEmpty()) {
+                    String slot = missing.get(0);
+                    waitingSlot = slot;
+                    waitingSkillId = skillId;
+                    status = "needs_value";
+                    statusDetail = "waiting for " + spokenSlot(slot);
+                    say("I need " + spokenSlot(slot) + " before I can start. Type it here and I will go straight on, "
+                            + "and I will not keep it after this run.");
+                    notifyObservers();
+                    return;
+                }
                 String note = "";
                 long tested = skill.testedVersionCode();
                 long installed = installedVersionCode(skill.targetPkg());
@@ -821,7 +846,11 @@ public final class Agent {
         for (Map.Entry<String, Object> e : d.slots().entrySet()) {
             // A learned skill carries the value it saw as the slot default, so a replay works
             // straight away and the person can change it before running again.
-            String def = Y.str(Json.asMap(e.getValue()), "default", null);
+            Map<String, Object> spec = Json.asMap(e.getValue());
+            String def = Y.str(spec, "default", null);
+            // A required slot with no default is the person's to answer: the run waits for it rather
+            // than inventing a value. That is how a one-time code works, with nothing stored.
+            if (def == null && Y.b(spec, "required", false)) continue;
             m.put(e.getKey(), def == null ? demoValue(e.getKey()) : def);
         }
         return m;
@@ -853,6 +882,14 @@ public final class Agent {
             return "You said no to that step, so I stopped there.";
         }
         return "I stopped: " + (f.message == null ? "something did not look right." : f.message);
+    }
+
+    /** otp -> "the one-time code", passenger_name -> "the passenger name". */
+    static String spokenSlot(String slot) {
+        if (slot == null || slot.trim().isEmpty()) return "one more thing";
+        String s = slot.replace('_', ' ').trim();
+        if ("otp".equals(slot) || "code".equals(slot) || "one time code".equals(s)) return "the one-time code";
+        return "the " + s;
     }
 
     static String demoValue(String slot) {

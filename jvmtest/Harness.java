@@ -45,6 +45,7 @@ public final class Harness {
         testRouter();
         testSkillPatch();
         testBookingPrimitives();
+        testSlotAsk();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
@@ -1164,6 +1165,21 @@ public final class Harness {
         check("primitives: a row that never appears stops the run", !miss.ok, miss.trace.toString());
         check("primitives: and says what it looked for in plain words",
                 miss.failureMessage != null && miss.failureMessage.contains("never appeared"), String.valueOf(miss.failureMessage));
+    }
+
+    /** A required slot with no default is the person's to answer; nothing invents it. */
+    static void testSlotAsk() {
+        Map<String, Object> slotsSpec = Y.map(
+                "otp", Y.map("type", "text", "required", Boolean.TRUE),
+                "route", Y.map("type", "text", "required", Boolean.FALSE, "default", "Kochi"));
+        Map<String, String> filled = new java.util.HashMap<String, String>();
+        filled.put("route", "Kochi");
+        List<String> missing = SlotBinder.missingRequired(slotsSpec, filled);
+        eq("slots: a required slot with no value is reported missing", 1, missing.size());
+        eq("slots: and it is the one that was asked for", "otp", missing.isEmpty() ? "" : missing.get(0));
+        filled.put("otp", "482913");
+        check("slots: once the person answers, nothing is missing", SlotBinder.missingRequired(slotsSpec, filled).isEmpty(), "");
+        eq("slots: the answer is what the step types", "482913", SlotBinder.fill("{{otp}}", filled));
     }
 
 }

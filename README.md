@@ -28,7 +28,7 @@ and that the correction a person gives once is the most valuable data in the sys
 ```
 app/src/main/java/com/hunar/agent/core/      pure logic, no Android imports, JVM-tested
 app/src/main/java/com/hunar/agent/android/   Android layer: service, overlay, screens, storage, engine
-jvmtest/Harness.java                         157 checks over the core, runs on a desktop JVM
+jvmtest/Harness.java                         194 checks over the core, runs on a desktop JVM
 tools/build.sh                               the build (Gradle)
 tools/verify-apk.sh                          fails if any component named in the manifest is absent from the dex
 tools/sdk-setup.sh                           SDK packages the build needs
@@ -62,8 +62,9 @@ A job on an app that has no skill at all is the case this build is reaching for.
 walk the app once, and every action it takes is written down in the shape a skill needs: the words on
 the thing it used, never a resource id it was told in advance. `SkillSynthesizer` turns that trace
 into a skill file, with typed values becoming slots that carry what they saw as their default. The
-next run is the deterministic runner with no model. Both pieces are built and covered by the JVM
-checks; the app's own screens do not call them yet.
+next run is the deterministic runner with no model. Both pieces are covered by the JVM checks, and
+Teach in the chat header is what calls them: it walks the app in front, shows the walk as a run, and
+stages the result for one tap.
 
 ## 4. Architecture as built
 
@@ -167,7 +168,7 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
   skill for one tap on the same card a guard uses.
 - Recording a run on an unseen app and writing it back as a skill with slots, proven in the harness
   (a fake rail app: three actions, one skill, replay with no model, then the same skill with a
-  different value). Not yet reachable from the app's own screens.
+  different value). Teach calls it; it has not run on a phone.
 - Guard compile two ways (deterministic rules, validated model patch), one-tap approval, versioned
   YAML, append-only ledger with hashes.
 - Safety gate on send / pay / delete class actions.
@@ -179,7 +180,7 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 
 ## 8. What does not work yet, stated plainly
 
-- **No device has run this.** Not one run on hardware. Everything above is code plus 157 JVM checks
+- **No device has run this.** Not one run on hardware. Everything above is code plus 194 JVM checks
   over the pure logic. The Android layer, the JNI load, the NPU path and the vision encoder have
   never executed.
 - **llama-bro has never loaded a model here.** The adapter compiles against the real API and the

@@ -135,6 +135,28 @@ public final class SkillRepo {
         pendingMetaFile(id).delete();
     }
 
+    /**
+     * Writes a skill that did not exist before: the one thing the library could not do. Refuses to
+     * overwrite, so a learned job can never silently replace a shipped or already-learned one.
+     */
+    public boolean createSkill(String id, String yaml) {
+        if (id == null || id.trim().isEmpty() || yaml == null || yaml.trim().isEmpty()) return false;
+        File cur = currentFile(id);
+        if (cur.exists()) return false;
+        SkillDoc d = SkillDoc.parse(yaml);
+        if (!id.equals(d.id())) return false;
+        write(cur, yaml);
+        write(versionFile(id, d.version()), yaml);
+        appendLedger(id, Y.map(
+                "type", "create",
+                "skill_id", id,
+                "version", Integer.valueOf(d.version()),
+                "sha256", Hashing.sha256(yaml),
+                "why", "learned from one run on an app it had not seen; replays with no model"));
+        writeIndex();
+        return true;
+    }
+
     /** Promotes the staged patch: new current, new snapshot, sha-256 appended to the ledger. */
     public int commitPending(String id) {
         String yaml = pendingYaml(id);

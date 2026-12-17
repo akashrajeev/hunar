@@ -28,7 +28,7 @@ and that the correction a person gives once is the most valuable data in the sys
 ```
 app/src/main/java/com/hunar/agent/core/      pure logic, no Android imports, JVM-tested
 app/src/main/java/com/hunar/agent/android/   Android layer: service, overlay, screens, storage, engine
-jvmtest/Harness.java                         138 checks over the core, runs on a desktop JVM
+jvmtest/Harness.java                         157 checks over the core, runs on a desktop JVM
 tools/build.sh                               the build (Gradle)
 tools/verify-apk.sh                          fails if any component named in the manifest is absent from the dex
 tools/sdk-setup.sh                           SDK packages the build needs
@@ -55,8 +55,15 @@ PLAN.md                                      what is being built in full, and in
 6. **Replay.** The next run takes the same path as before, hits the recorded condition, fires the
    guard, and passes. No model is loaded at any point in this path.
 
-The slow path (the model) only ever proposes a *guard*, bounded to 5 actions, and only when the rule
-compiler cannot read the correction. It never drives a run step by step.
+The slow path (the model) proposes a *guard*, bounded to 5 actions, and only when the rule compiler
+cannot read the correction. It never drives a compiled run step by step.
+
+A job on an app that has no skill at all is the case this build is reaching for. `SlowPathAgent` can
+walk the app once, and every action it takes is written down in the shape a skill needs: the words on
+the thing it used, never a resource id it was told in advance. `SkillSynthesizer` turns that trace
+into a skill file, with typed values becoming slots that carry what they saw as their default. The
+next run is the deterministic runner with no model. Both pieces are built and covered by the JVM
+checks; the app's own screens do not call them yet.
 
 ## 4. Architecture as built
 
@@ -147,6 +154,9 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 - Accessibility screen read with IME bounds, dialog windows merged.
 - Pruner with occlusion marking and the numbered prompt format.
 - Deterministic runner: steps, guards, waits, completion checks, ambiguity stop.
+- Recording a run on an unseen app and writing it back as a skill with slots, proven in the harness
+  (a fake rail app: three actions, one skill, replay with no model, then the same skill with a
+  different value). Not yet reachable from the app's own screens.
 - Guard compile two ways (deterministic rules, validated model patch), one-tap approval, versioned
   YAML, append-only ledger with hashes.
 - Safety gate on send / pay / delete class actions.
@@ -157,7 +167,7 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 
 ## 8. What does not work yet, stated plainly
 
-- **No device has run this.** Not one run on hardware. Everything above is code plus 138 JVM checks
+- **No device has run this.** Not one run on hardware. Everything above is code plus 157 JVM checks
   over the pure logic. The Android layer, the JNI load, the NPU path and the vision encoder have
   never executed.
 - **llama-bro has never loaded a model here.** The adapter compiles against the real API and the

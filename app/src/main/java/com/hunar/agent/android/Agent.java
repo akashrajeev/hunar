@@ -18,6 +18,7 @@ import com.hunar.agent.core.RunRecord;
 import com.hunar.agent.core.SkillDoc;
 import com.hunar.agent.core.SkillYaml;
 import com.hunar.agent.core.SlowPathAgent;
+import com.hunar.agent.core.Y;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -579,7 +580,10 @@ public final class Agent {
         Map<String, String> m = new LinkedHashMap<String, String>();
         SkillDoc d = repo.current(skillId);
         for (Map.Entry<String, Object> e : d.slots().entrySet()) {
-            m.put(e.getKey(), demoValue(e.getKey()));
+            // A learned skill carries the value it saw as the slot default, so a replay works
+            // straight away and the person can change it before running again.
+            String def = Y.str(Json.asMap(e.getValue()), "default", null);
+            m.put(e.getKey(), def == null ? demoValue(e.getKey()) : def);
         }
         return m;
     }

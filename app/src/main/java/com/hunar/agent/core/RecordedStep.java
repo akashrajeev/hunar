@@ -1,0 +1,64 @@
+package com.hunar.agent.core;
+
+/**
+ * One action the slow path took on a screen it had never seen, kept in the shape a skill needs.
+ *
+ * The label comes first on purpose. A resource id belongs to one build of one app, so it is only
+ * recorded when the node had no words on it at all. That keeps a learned step readable and gives it
+ * the best chance of binding on a different build of the same app.
+ */
+public final class RecordedStep {
+    public String action = "";
+    /** Visible words on the thing that was used, when it had any. */
+    public String text;
+    /** Content description, when that was all the node offered. */
+    public String desc;
+    /** Resource id, recorded only when there was no text and no description. */
+    public String viewId;
+    /** What was typed, if anything. */
+    public String value;
+    /** The words a field shows before typing, which is often its only label. */
+    public String hint;
+    /** The words on the field that was typed into, used to name the slot. */
+    public String fieldLabel;
+
+    public RecordedStep() {}
+
+    public static RecordedStep of(String action) {
+        RecordedStep r = new RecordedStep();
+        r.action = action == null ? "" : action;
+        return r;
+    }
+
+    public boolean usable() {
+        if (action == null || action.isEmpty()) return false;
+        if (ActionSpec.LAUNCH_APP.equals(action)) return true;
+        if (ActionSpec.TYPE.equals(action)) return text != null || desc != null || hint != null || viewId != null;
+        if (ActionSpec.SCROLL.equals(action) || ActionSpec.BACK.equals(action)
+                || ActionSpec.HIDE_KEYBOARD.equals(action)) return true;
+        return text != null || desc != null || hint != null || viewId != null;
+    }
+
+    /** How this step names its target, in the order the binder will try it. */
+    public Selector selector() {
+        Selector s = new Selector();
+        if (text != null && !text.trim().isEmpty()) {
+            s.text = text.trim();
+        } else if (desc != null && !desc.trim().isEmpty()) {
+            s.desc = desc.trim();
+        } else if (hint != null && !hint.trim().isEmpty()) {
+            s.hint = hint.trim();
+        } else if (viewId != null && !viewId.trim().isEmpty()) {
+            s.viewId = viewId.trim();
+        }
+        return s;
+    }
+
+    public String describe() {
+        StringBuilder sb = new StringBuilder(action);
+        Selector s = selector();
+        if (!s.isEmpty()) sb.append(' ').append(s.describe());
+        if (value != null) sb.append(" \"").append(value).append('"');
+        return sb.toString();
+    }
+}

@@ -1,5 +1,6 @@
 package com.hunar.agent.core;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -15,6 +16,10 @@ public final class SlowPathAgent {
         public int actions;
         public FailureRecord failure;
         public String transcript = "";
+        /** True when the model said the job was finished rather than running out of moves. */
+        public boolean reachedGoal;
+        /** Every action that actually ran, in order, in the shape a skill can be written from. */
+        public final List<RecordedStep> recorded = new ArrayList<RecordedStep>();
     }
 
     private final Interpreter interpreter = new Interpreter();
@@ -45,12 +50,20 @@ public final class SlowPathAgent {
                 return r;
             }
             String name = Y.str(action, "action", "");
-            if ("give_up".equals(name) || "done".equals(name) || name.isEmpty()) {
+            if ("give_up".equals(name) || name.isEmpty()) {
+                r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "model stopped: " + Y.str(action, "why", name));
+                r.transcript = log.toString();
+                return r;
+            }
+            if ("done".equals(name)) {
+                r.reachedGoal = true;
                 r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "model stopped: " + Y.str(action, "why", name));
                 r.transcript = log.toString();
                 return r;
             }
             ActionSpec a = toActionSpec(action);
+            // Written down before it runs, from the screen it was chosen against.
+            RecordedStep rs = capture(a, t);
             r.actions++;
             Interpreter.Outcome o = interpreter.executeSingle(a, skill, slots, ui, l);
             if (!o.ok) {
@@ -58,6 +71,7 @@ public final class SlowPathAgent {
                 r.transcript = log.toString();
                 return r;
             }
+            if (rs.usable()) r.recorded.add(rs);
         }
         r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "hit the " + MAX_ACTIONS + " action bound without finishing");
         r.transcript = log.toString();
@@ -76,6 +90,45 @@ public final class SlowPathAgent {
         a.value = Y.str(m, "value", null);
         a.timeoutMs = Y.i(m, "timeout_ms", 2500);
         return a;
+    }
+
+    /**
+     * What the action actually landed on, taken from the screen it was chosen against. The label is
+     * preferred over the resource id, because an id belongs to one build of one app.
+     */
+    static RecordedStep capture(ActionSpec a, PruneResult t) {
+        RecordedStep r = RecordedStep.of(a == null ? "" : a.action);
+        if (a == null) return r;
+        r.value = a.value;
+        PrunedNode node = null;
+        if (t != null && a.selector != null && !a.selector.isEmpty()) node = a.selector.pick(t);
+        if (node == null && t != null && a.text != null) {
+            List<PrunedNode> hits = t.find(a.text, false);
+            if (hits.isEmpty()) hits = t.find(a.text, true);
+            if (hits.size() == 1) node = hits.get(0);
+        }
+        if (node != null) {
+            r.text = blankToNull(node.text);
+            r.desc = blankToNull(node.desc);
+            r.hint = blankToNull(node.hint);
+            if (r.text == null && r.desc == null && r.hint == null) r.viewId = blankToNull(node.viewId);
+            String label = blankToNull(node.hint);
+            if (label == null) label = blankToNull(node.desc);
+            if (label == null) label = blankToNull(node.text);
+            r.fieldLabel = label;
+            return r;
+        }
+        r.text = blankToNull(a.text);
+        if (a.selector != null) {
+            r.desc = blankToNull(a.selector.desc);
+            r.hint = blankToNull(a.selector.hint);
+            if (r.text == null && r.desc == null && r.hint == null) r.viewId = blankToNull(a.selector.viewId);
+        }
+        return r;
+    }
+
+    static String blankToNull(String s) {
+        return s == null || s.trim().isEmpty() ? null : s.trim();
     }
 
     public static String buildPrompt(String goal, PruneResult t, int turn) {

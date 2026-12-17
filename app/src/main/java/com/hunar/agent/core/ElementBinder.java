@@ -13,6 +13,7 @@ public final class ElementBinder {
     public static final String BY_ID = "id";
     public static final String BY_TEXT = "text";
     public static final String BY_DESC = "description";
+    public static final String BY_HINT = "hint";
     public static final String BY_ROLE = "position";
 
     public static final class Binding {
@@ -66,6 +67,16 @@ public final class ElementBinder {
                     b.node = p;
                     b.how = BY_DESC;
                     b.note = "I found it by its description.";
+                    return b;
+                }
+            }
+        }
+        if (s != null && s.hint != null) {
+            for (PrunedNode p : t.nodes) {
+                if (p.hint != null && p.hint.trim().equalsIgnoreCase(s.hint.trim()) && p.enabled && !p.occluded) {
+                    b.node = p;
+                    b.how = BY_HINT;
+                    b.note = "I found it by the words in the field.";
                     return b;
                 }
             }

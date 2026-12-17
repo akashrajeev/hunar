@@ -10,6 +10,8 @@ public final class Selector {
     public String text;
     public String textFallback;
     public String desc;
+    /** The words a field shows before anything is typed in it. Often the only label a form field has. */
+    public String hint;
     public boolean aboveIme;
 
     public static Selector from(Map<String, Object> m) {
@@ -19,6 +21,7 @@ public final class Selector {
         s.text = emptyToNull(Y.str(m, "text"));
         s.textFallback = emptyToNull(Y.str(m, "text_fallback"));
         s.desc = emptyToNull(Y.str(m, "desc"));
+        s.hint = emptyToNull(Y.str(m, "hint"));
         s.aboveIme = Y.b(m, "above_ime", false);
         return s;
     }
@@ -36,7 +39,7 @@ public final class Selector {
     }
 
     public boolean isEmpty() {
-        return viewId == null && text == null && textFallback == null && desc == null;
+        return viewId == null && text == null && textFallback == null && desc == null && hint == null;
     }
 
     public Map<String, Object> toMap() {
@@ -45,6 +48,7 @@ public final class Selector {
         if (text != null) m.put("text", text);
         if (textFallback != null) m.put("text_fallback", textFallback);
         if (desc != null) m.put("desc", desc);
+        if (hint != null) m.put("hint", hint);
         if (aboveIme) m.put("above_ime", Boolean.TRUE);
         return m;
     }
@@ -64,6 +68,10 @@ public final class Selector {
         if (desc != null) {
             String d = n.desc == null ? "" : n.desc.toLowerCase();
             if (d.contains(desc.toLowerCase())) return true;
+        }
+        if (hint != null) {
+            String h = n.hint == null ? "" : n.hint.trim().toLowerCase();
+            if (h.equals(hint.trim().toLowerCase())) return true;
         }
         return false;
     }
@@ -112,6 +120,7 @@ public final class Selector {
         if (text != null) sb.append(text).append(' ');
         if (textFallback != null) sb.append(textFallback).append(' ');
         if (desc != null) sb.append(desc).append(' ');
+        if (hint != null) sb.append(hint).append(' ');
         if (viewId != null) sb.append(simpleName(viewId));
         return sb.toString();
     }
@@ -121,6 +130,7 @@ public final class Selector {
         if (text != null) return "text=\"" + text + "\"";
         if (textFallback != null) return "text~\"" + textFallback + "\"";
         if (desc != null) return "desc~\"" + desc + "\"";
+        if (hint != null) return "hint=\"" + hint + "\"";
         return "(empty selector)";
     }
 }

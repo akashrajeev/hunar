@@ -41,6 +41,7 @@ public final class Harness {
         testShippedSkills();
         testShippedSkillsRun();
         testSettleCondition();
+        testSynthesizeFromTrace();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
@@ -812,9 +813,158 @@ public final class Harness {
         check("settle: a settled screen passes at once", quiet.ok, quiet.trace.toString());
     }
 
+    /** The trace without the closing "done in N ms" line, which is the only thing that varies. */
+    static String withoutTiming(List<String> trace) {
+        StringBuilder sb = new StringBuilder();
+        for (String l : trace) {
+            if (l.startsWith("done in ")) continue;
+            sb.append(l).append('\n');
+        }
+        return sb.toString();
+    }
+
     static String diffText(List<Diff.Line> d) {
         StringBuilder sb = new StringBuilder();
         for (Diff.Line l : d) sb.append(l.op).append(l.text).append('\n');
         return sb.toString();
     }
+    // ---------- new app, new job, one run, then no model ----------
+
+    /** A rail app nobody wrote a skill for. Three screens, nothing hardcoded. */
+    static final class RailUi implements Interpreter.Ui {
+        int screen = 0;                 // 0 home, 1 form, 2 results
+        String from = "";
+        final java.util.List<String> typed = new java.util.ArrayList<String>();
+
+        public PruneResult snapshot() {
+            PruneResult t = new PruneResult();
+            t.pkg = "com.example.rail";
+            t.settled = true;
+            t.quietMs = 400;
+            if (screen == 0) {
+                add(t, "BTN", "", "Search trains", "", 40, 300, 900, 400);
+            } else if (screen == 1) {
+                add(t, "EDIT", "com.example.rail:id/from", from, "From station", 40, 300, 900, 400);
+                add(t, "BTN", "", "Find trains", "", 40, 500, 900, 600);
+            } else {
+                add(t, "TXT", "", "Ernakulam", "", 40, 300, 900, 360);
+                add(t, "TXT", "", "Departs 06:15", "", 40, 380, 900, 440);
+            }
+            return t;
+        }
+
+        void add(PruneResult t, String role, String id, String text, String hint, int x1, int y1, int x2, int y2) {
+            PrunedNode n = new PrunedNode();
+            n.idx = t.nodes.size() + 1;
+            n.role = role; n.viewId = id; n.text = text; n.hint = hint;
+            n.x1 = x1; n.y1 = y1; n.x2 = x2; n.y2 = y2;
+            n.clickable = role.equals("BTN"); n.editable = role.equals("EDIT");
+            n.enabled = true;
+            t.nodes.add(n);
+        }
+
+        public boolean launchApp(String pkg) { screen = 0; from = ""; return true; }
+        public boolean tap(PrunedNode n) {
+            if (n == null) return false;
+            if (n.label().equals("Search trains")) { screen = 1; return true; }
+            if (n.label().equals("Find trains")) { screen = 2; return true; }
+            return true;
+        }
+        public boolean tapText(String s) {
+            if ("Search trains".equals(s)) { screen = 1; return true; }
+            if ("Find trains".equals(s)) { screen = 2; return true; }
+            return true;
+        }
+        public boolean setText(PrunedNode n, String s) { typed.add(s); from = s; return true; }
+        public boolean hideKeyboard() { return true; }
+        public boolean back() { return true; }
+        public boolean scroll(PrunedNode n, boolean f) { return true; }
+        public boolean waitFor(Condition c, int ms) { return Conditions.eval(c, snapshot()); }
+    }
+
+    /** Stands in for a 4B model: answers one fixed JSON action per turn. */
+    static final class ScriptedEngine implements InferenceEngine {
+        final String[] replies;
+        int at = 0;
+        ScriptedEngine(String[] replies) { this.replies = replies; }
+        public String name() { return "scripted"; }
+        public void load() { }
+        public String complete(String prompt, int maxTokens) {
+            return at < replies.length ? replies[at++] : "{\"action\":\"give_up\",\"why\":\"out of turns\"}";
+        }
+        public void close() { }
+        public boolean isLoaded() { return false; }
+        public long loadMillis() { return 0; }
+        public double tokensPerSecond() { return 0; }
+        public int tokenCeiling() { return 2048; }
+    }
+
+    static void testSynthesizeFromTrace() {
+        String pkg = "com.example.rail";
+        String goal = "book a train to Kochi";
+        String[] replies = {
+                "{\"action\":\"tap\",\"text\":\"Search trains\"}",
+                "{\"action\":\"type\",\"view_id\":\"com.example.rail:id/from\",\"value\":\"Ernakulam\"}",
+                "{\"action\":\"tap\",\"text\":\"Find trains\"}",
+                "{\"action\":\"done\"}"
+        };
+        RailUi ui = new RailUi();
+        SlowPathAgent.Result slow = new SlowPathAgent().explore(goal, null,
+                new java.util.HashMap<String, String>(), ui, new ScriptedEngine(replies), new Silent());
+        eq("new app: three actions recorded", Integer.valueOf(3), Integer.valueOf(slow.recorded.size()));
+        check("new app: the model said it was finished", slow.reachedGoal, String.valueOf(slow.failure == null ? "" : slow.failure.message));
+
+        SkillSynthesizer.Result syn = SkillSynthesizer.fromTrace(goal, pkg, "Rail", slow.recorded, "Ernakulam");
+        check("new app: a skill was written from the run", syn.ok(), syn.problem);
+        if (!syn.ok()) return;
+        SkillDoc d = syn.skill;
+        check("new app: the skill passes the same checks a written one does",
+                SkillSynthesizer.problems(d).isEmpty(), SkillSynthesizer.problems(d).toString());
+        eq("new app: four steps, launch plus the three it took", Integer.valueOf(4), Integer.valueOf(d.steps().size()));
+        eq("new app: it is tagged learned", SkillSynthesizer.ORIGIN, d.origin());
+        eq("new app: it is tied to the app it was learned in", pkg, d.targetPkg());
+        check("new app: the title is the words the person used", d.title().toLowerCase().contains("train"), d.title());
+
+        // The typed literal became a slot with itself as the default, and the field is named by the
+        // words on it rather than by a resource id.
+        check("new app: the typed value became a slot", d.slots().containsKey("from_station"),
+                d.slots().keySet().toString());
+        eq("new app: the slot carries the value it saw", "Ernakulam",
+                Y.str(Json.asMap(d.slots().get("from_station")), "default", ""));
+        Map<String, Object> typeStep = d.steps().get(2);
+        Map<String, Object> typeSel = Y.map(typeStep, "selector");
+        eq("new app: the field is named by its own words", "From station", Y.str(typeSel, "hint", ""));
+        check("new app: no resource id was written into the skill", !typeSel.containsKey("view_id"), typeSel.toString());
+        eq("new app: the step types the slot", "{{from_station}}", Y.str(typeStep, "value", ""));
+
+        // Replay, with no engine anywhere in the path.
+        Map<String, String> slots = new java.util.HashMap<String, String>();
+        slots.put("from_station", "Ernakulam");
+        RailUi replayUi = new RailUi();
+        Interpreter.Outcome first = new Interpreter().run(d, slots, replayUi, new Silent());
+        check("replay: the learned skill finishes the job with no model", first.ok, first.trace.toString());
+        check("replay: it typed what the slot said", replayUi.typed.contains("Ernakulam"), replayUi.typed.toString());
+
+        // Same skill, different value, no rewrite.
+        Map<String, String> other = new java.util.HashMap<String, String>();
+        other.put("from_station", "Thrissur");
+        RailUi otherUi = new RailUi();
+        Interpreter.Outcome second = new Interpreter().run(d, other, otherUi, new Silent());
+        check("replay: the same skill runs with a different value", second.ok && otherUi.typed.contains("Thrissur"),
+                second.trace.toString() + " typed=" + otherUi.typed);
+
+        // Determinism: the same skill, the same slots, the same path.
+        RailUi thirdUi = new RailUi();
+        Interpreter.Outcome third = new Interpreter().run(d, slots, thirdUi, new Silent());
+        eq("replay: two runs take the same path", withoutTiming(first.trace), withoutTiming(third.trace));
+        eq("replay: two runs type the same thing", replayUi.typed.toString(), thirdUi.typed.toString());
+
+        // It refuses a job it cannot fit rather than writing a skill that stops halfway.
+        java.util.List<RecordedStep> tooLong = new java.util.ArrayList<RecordedStep>();
+        for (int i = 0; i < Interpreter.MAX_STEPS; i++) tooLong.add(RecordedStep.of(ActionSpec.BACK));
+        SkillSynthesizer.Result refused = SkillSynthesizer.fromTrace(goal, pkg, "Rail", tooLong, "Ernakulam");
+        check("new app: a job longer than the runner's bound is refused, not truncated",
+                !refused.ok() && refused.problem.contains("bounded"), refused.problem);
+    }
+
 }

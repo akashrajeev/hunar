@@ -199,8 +199,12 @@ public final class Interpreter {
             ge.detail = Y.str(g, "why", "") + (verified ? "" : " - verify did not pass: " + verifyDesc);
             emit(l, ge);
             if (!verified) {
+                // Record this guard's failure, but let a later guard for the same step try too: a
+                // narrower guard can still clear the snag. Only if nothing after it verifies does
+                // the step stop.
                 r.err = new Err(FailureRecord.VERIFY_FAILED, stepId, "guard " + gid + " verify did not pass: " + verifyDesc);
-                return r;
+            } else {
+                r.err = null;
             }
         }
         return r;
@@ -255,6 +259,26 @@ public final class Interpreter {
         if (ActionSpec.BACK.equals(act)) {
             ui.back();
             return null;
+        }
+        if (ActionSpec.BACK_UNTIL.equals(act)) {
+            // Climb out of whatever is in the way (search overlay, keyboard, sub-screen) until the
+            // named words are on screen. Event-driven: waits for the text after every Back.
+            String want = a.value != null ? a.value : (a.text != null ? a.text : (a.selector == null ? null : a.selector.text));
+            if (want == null || want.trim().isEmpty()) {
+                ui.back();
+                return null;
+            }
+            int max = a.tries <= 0 ? 4 : a.tries;
+            for (int i = 0; i < max; i++) {
+                if (Conditions.hasText(ui.snapshot(), want)) return null;
+                ui.back();
+                Condition c = new Condition();
+                c.name = Conditions.TEXT_PRESENT;
+                c.value = want;
+                c.timeoutMs = 1200;
+                if (ui.waitFor(c, 1200)) return null;
+            }
+            return new Err(FailureRecord.TARGET_NOT_FOUND, id, "pressed back " + max + " times and \"" + want + "\" never appeared");
         }
         if (ActionSpec.HOME.equals(act)) {
             if (!ui.home()) return new Err(FailureRecord.UNKNOWN, id, "could not go to the home screen");

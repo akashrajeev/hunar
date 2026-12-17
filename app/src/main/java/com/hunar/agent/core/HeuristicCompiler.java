@@ -27,6 +27,8 @@ public final class HeuristicCompiler {
         boolean wantsDialog = contains(fix, "popup", "pop-up", "dialog", "modal", "not now", "dismiss", "close it", "skip", "banner");
         boolean wantsScroll = contains(fix, "scroll");
         boolean wantsWait = contains(fix, "wait", "slow", "give it a second", "load");
+        boolean wantsBack = contains(fix, "go back", "press back", "back first", "back out", "navigate back",
+                "hit back", "tap back", "screen is wrong", "start screen", "previous screen");
 
         if (wantsKeyboard || (f != null && FailureRecord.IME_OCCLUSION.equals(f.kind))) {
             p.phase = "pre";
@@ -75,6 +77,23 @@ public final class HeuristicCompiler {
             p.whySummary = "failed once: screen was not ready; waiting for the field before the step";
             return p;
         }
+        if (wantsBack) {
+            // The app was left on a sub-screen. Guard: while the start page's text is missing, press
+            // Back (verified by that text appearing) and re-attempt the step.
+            String startText = stepWaitText(skill, stepId);
+            if (startText == null) startText = quoted;
+            if (startText != null) {
+                p.phase = "pre";
+                p.whenCondition = Conditions.TEXT_ABSENT;
+                p.whenValue = startText;
+                add(p.fixActions, Y.map("action", ActionSpec.BACK_UNTIL, "value", startText, "tries", Integer.valueOf(4)));
+                add(p.fixActions, Y.map("action", ActionSpec.RETRY_STEP));
+                p.verifyCondition = Conditions.TEXT_PRESENT;
+                p.verifyValue = startText;
+                p.whySummary = "failed once: the screen was not the starting page; pressing back until \"" + startText + "\" is showing";
+                return p;
+            }
+        }
         if (quoted != null) {
             p.phase = "pre";
             p.whenCondition = Conditions.TEXT_PRESENT;
@@ -114,6 +133,19 @@ public final class HeuristicCompiler {
             if (a < 0) continue;
             int b = fixText.indexOf(q == '\u201c' ? '\u201d' : (q == '\u2018' ? '\u2019' : q), a + 1);
             if (b > a + 1) return fixText.substring(a + 1, b).trim();
+        }
+        return null;
+    }
+
+    /** The words a step waits to see (text_present value), or null when it does not wait for text. */
+    static String stepWaitText(SkillDoc skill, String stepId) {
+        if (skill == null || stepId == null) return null;
+        Map<String, Object> step = skill.stepById(stepId);
+        if (step == null) return null;
+        Map<String, Object> wf = Y.map(step, "wait_for");
+        if (Conditions.TEXT_PRESENT.equals(Y.str(wf, "condition", ""))) {
+            String v = Y.str(wf, "value", null);
+            if (v != null && !v.trim().isEmpty()) return v.trim();
         }
         return null;
     }

@@ -49,6 +49,7 @@ public final class Harness {
         testSlotAsk();
         testOvernightCore();
         testHarnessLoop();
+        testBackUntil();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
@@ -158,7 +159,7 @@ public final class Harness {
         }
     }
 
-    static final class Silent implements Interpreter.Listener {
+    static class Silent implements Interpreter.Listener {
         final List<String> lines = new ArrayList<String>();
         public void trace(String line) { lines.add(line); }
         public boolean confirm(String prompt) { return true; }
@@ -1379,6 +1380,37 @@ public final class Harness {
                 "on_fail", Y.map("action", "halt_notify_and_rollback"));
         Interpreter.Outcome homeOut = new Interpreter().run(new SkillDoc(homeSkill), new HashMap<String, String>(), homeUi, new Silent());
         check("actions: home + wait run on the fast path", homeOut.ok && homed[0], homeOut.trace.toString());
+
+        // Conditions: text_absent is the inverse of text_present and is known to validators.
+        check("conditions: text_absent is known", Conditions.known(Conditions.TEXT_ABSENT), "");
+        Condition absent = new Condition();
+        absent.name = Conditions.TEXT_ABSENT;
+        absent.value = "Wi-Fi";
+        PruneResult emptyScreen = new PruneResult();
+        check("conditions: text_absent is true when the words are missing", Conditions.eval(absent, emptyScreen), "");
+        PruneResult wifiScreen = new PruneResult();
+        PrunedNode wnode = new PrunedNode();
+        wnode.idx = 1; wnode.text = "Wi-Fi"; wnode.enabled = true;
+        wifiScreen.nodes.add(wnode);
+        check("conditions: text_absent is false when the words are there", !Conditions.eval(absent, wifiScreen), "");
+
+        // "go back first" compiles to a conditional BACK guard verified by the start page text.
+        SkillDoc wifi = null;
+        for (Map<String, Object> raw : ShippedSkills.all()) {
+            SkillDoc d = new SkillDoc(raw);
+            if ("open_wifi_settings".equals(d.id())) wifi = d;
+        }
+        FailureRecord startFail = new FailureRecord(FailureRecord.VERIFY_FAILED, "s1", "wait_for did not pass: text_present \"Wi-Fi\"");
+        GuardPatch backPatch = HeuristicCompiler.compile("go back first, the screen is wrong", startFail, wifi);
+        check("heuristic: a back correction compiles to a text_absent -> back guard",
+                Conditions.TEXT_ABSENT.equals(backPatch.whenCondition) && "Wi-Fi".equals(backPatch.whenValue)
+                        && Conditions.TEXT_PRESENT.equals(backPatch.verifyCondition) && "Wi-Fi".equals(backPatch.verifyValue),
+                backPatch.whenCondition + "/" + backPatch.whenValue + " verify " + backPatch.verifyCondition + "/" + backPatch.verifyValue);
+        check("heuristic: the back guard validates", PatchValidator.problems(backPatch, wifi).isEmpty(), PatchValidator.problems(backPatch, wifi).toString());
+        Map<String, Object> v2root = backPatch.applyTo(wifi.root, "g1");
+        SkillDoc v2 = new SkillDoc(v2root);
+        Map<String, Object> g1 = v2.guards().get(0);
+        check("heuristic: the back guard's verify carries the text", "Wi-Fi".equals(Y.str(Y.map(g1, "verify"), "value", "")), String.valueOf(g1));
     }
 
     // ---------- all-in-one harness: tools, web parsing, loop ----------
@@ -1554,6 +1586,90 @@ public final class Harness {
         });
         ToolResult boom = bad.call("boom", new LinkedHashMap<String, Object>());
         check("tools: a throwing handler becomes a failed result", !boom.ok && boom.output.contains("kaboom"), boom.output);
+    }
+
+    // ---------- back_until and guard fallthrough ----------
+
+    /** A search overlay with the keyboard up over the Wi-Fi settings page: two Backs to get home. */
+    static final class BackUi implements Interpreter.Ui {
+        int stage; // 0 search + keyboard, 1 search keyboard hidden, 2 settings main, 3 wifi page
+        int backs;
+        public PruneResult snapshot() {
+            PruneResult t = new PruneResult();
+            t.pkg = "com.android.settings";
+            t.settled = true;
+            PrunedNode n = new PrunedNode();
+            n.idx = 1; n.role = "TXT"; n.enabled = true; n.x1 = 0; n.y1 = 0; n.x2 = 500; n.y2 = 100;
+            if (stage >= 3) n.text = "Wi-Fi";
+            else if (stage == 2) n.text = "Wi-Fi";
+            else n.text = "accessi";
+            t.nodes.add(n);
+            return t;
+        }
+        public boolean launchApp(String pkg) { return true; }
+        public boolean tap(PrunedNode n) { stage = 3; return true; }
+        public boolean tapText(String s) { stage = 3; return true; }
+        public boolean setText(PrunedNode n, String s) { return true; }
+        public boolean hideKeyboard() { return true; }
+        public boolean back() { backs++; if (stage == 0) stage = 1; else if (stage == 1) stage = 2; return true; }
+        public boolean scroll(PrunedNode n, boolean forward) { return true; }
+        public boolean waitFor(Condition c, int ms) { return Conditions.eval(c, snapshot()); }
+    }
+
+    static Map<String, Object> wifiWithGuard(boolean fallthrough) {
+        List<Object> guards = new ArrayList<Object>();
+        if (fallthrough) {
+            guards.add(Y.map("id", "g1", "attached_to", "s1", "phase", "pre",
+                    "when", Y.map("condition", "text_absent", "value", "Wi-Fi"),
+                    "why", "back once", "do", Y.list(Y.map("action", "back"), Y.map("action", "retry_step")),
+                    "verify", Y.map("condition", "text_present", "value", "Wi-Fi", "timeout_ms", Integer.valueOf(500))));
+            guards.add(Y.map("id", "g2", "attached_to", "s1", "phase", "pre",
+                    "when", Y.map("condition", "text_absent", "value", "Wi-Fi"),
+                    "why", "back until Wi-Fi shows",
+                    "do", Y.list(Y.map("action", "back_until", "value", "Wi-Fi", "tries", Integer.valueOf(4)), Y.map("action", "retry_step")),
+                    "verify", Y.map("condition", "text_present", "value", "Wi-Fi", "timeout_ms", Integer.valueOf(500))));
+        } else {
+            guards.add(Y.map("id", "g1", "attached_to", "s1", "phase", "pre",
+                    "when", Y.map("condition", "text_absent", "value", "Wi-Fi"),
+                    "why", "back until Wi-Fi shows",
+                    "do", Y.list(Y.map("action", "back_until", "value", "Wi-Fi", "tries", Integer.valueOf(4)), Y.map("action", "retry_step")),
+                    "verify", Y.map("condition", "text_present", "value", "Wi-Fi", "timeout_ms", Integer.valueOf(500))));
+        }
+        return Y.map("skill_id", "wifi_guard_test", "title", "Wi-Fi", "version", Integer.valueOf(2),
+                "target_app", Y.map("package", "com.android.settings", "tested_version_code", Long.valueOf(0)),
+                "slots", Y.map(), "guards", Y.list(guards.toArray()),
+                "steps", Y.list(Y.map("id", "s1", "action", "launch_app", "package", "com.android.settings", "net", "none",
+                                "wait_for", Y.map("condition", "text_present", "value", "Wi-Fi", "timeout_ms", Integer.valueOf(500))),
+                        Y.map("id", "s2", "action", "tap", "net", "none", "selector", Y.map("text", "Wi-Fi"))),
+                "completion_check", Y.list(Y.map("condition", "text_present", "value", "Wi-Fi", "timeout_ms", Integer.valueOf(500))),
+                "on_fail", Y.map("action", "halt_notify_and_rollback"));
+    }
+
+    static void testBackUntil() {
+        check("actions: back_until is known to the runner", ActionSpec.known(ActionSpec.BACK_UNTIL), "");
+        BackUi ui = new BackUi();
+        Interpreter.Outcome o = new Interpreter().run(new SkillDoc(wifiWithGuard(false)), new HashMap<String, String>(), ui, new Silent());
+        check("back_until: one back_until clears keyboard + search overlay and the job completes",
+                o.ok && ui.backs == 2 && o.guardsFired.size() == 1, o.trace.toString() + " backs=" + ui.backs);
+
+        // g1 (a single back) cannot verify with the keyboard up; g2 (back_until) can, so the run passes
+        // and the trace keeps g1's failed verify row honest.
+        BackUi ui2 = new BackUi();
+        List<TraceEvent> events = new ArrayList<TraceEvent>();
+        final List<TraceEvent> sink = events;
+        Interpreter.Outcome o2 = new Interpreter().run(new SkillDoc(wifiWithGuard(true)), new HashMap<String, String>(), ui2,
+                new Silent() { public void onEvent(TraceEvent e) { sink.add(e); } });
+        boolean g1Failed = false, g2Fired = false;
+        for (TraceEvent e : events) {
+            if ("g1".equals(e.stepId) && !e.ok) g1Failed = true;
+            if ("g2".equals(e.stepId) && e.ok) g2Fired = true;
+        }
+        check("guards: a failed verify is recorded, and a later guard for the same step can still clear the snag",
+                o2.ok && g1Failed && g2Fired && o2.guardsFired.contains("g1") && o2.guardsFired.contains("g2"),
+                o2.trace.toString());
+        check("back_until: the heuristic compiles a back_until action with the start text",
+                "back_until".equals(Y.str(HeuristicCompiler.compile("go back first", new FailureRecord(FailureRecord.VERIFY_FAILED, "s1", "x"),
+                        new SkillDoc(wifiWithGuard(false))).fixActions.get(0), "action", "")), "");
     }
 
 }

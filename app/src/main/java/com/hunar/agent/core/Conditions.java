@@ -7,6 +7,8 @@ public final class Conditions {
     public static final String NODE_VISIBLE = "node_visible";
     public static final String VIEW_ID_PRESENT = "view_id_present";
     public static final String TEXT_PRESENT = "text_present";
+    /** No row on screen has words containing this value: the app is not on the page a step expects. */
+    public static final String TEXT_ABSENT = "text_absent";
     public static final String DIALOG_TEXT_PRESENT = "dialog_text_present";
     public static final String DIALOG_DISMISSED = "dialog_dismissed";
     public static final String KEYBOARD_HIDDEN = "keyboard_hidden";
@@ -18,7 +20,7 @@ public final class Conditions {
 
     public static boolean known(String name) {
         return IME_COVERS_TARGET.equals(name) || NODE_VISIBLE_ABOVE_IME.equals(name) || NODE_VISIBLE.equals(name)
-                || VIEW_ID_PRESENT.equals(name) || TEXT_PRESENT.equals(name) || DIALOG_TEXT_PRESENT.equals(name)
+                || VIEW_ID_PRESENT.equals(name) || TEXT_PRESENT.equals(name) || TEXT_ABSENT.equals(name) || DIALOG_TEXT_PRESENT.equals(name)
                 || DIALOG_DISMISSED.equals(name) || KEYBOARD_HIDDEN.equals(name) || APP_IN_FOREGROUND.equals(name)
                 || IDLE.equals(name);
     }
@@ -57,9 +59,13 @@ public final class Conditions {
         }
         if (TEXT_PRESENT.equals(n)) {
             String want = c.value != null ? c.value : c.selector.text;
+            return hasText(t, want);
+        }
+        if (TEXT_ABSENT.equals(n)) {
+            String want = c.value != null ? c.value : c.selector.text;
             if (want == null) return false;
-            for (PrunedNode p : t.nodes) if (p.label().toLowerCase().contains(want.toLowerCase())) return true;
-            return false;
+            for (PrunedNode p : t.nodes) if (p.label().toLowerCase().contains(want.toLowerCase())) return false;
+            return true;
         }
         if (DIALOG_TEXT_PRESENT.equals(n)) {
             String want = c.value != null ? c.value : c.selector.text;
@@ -83,6 +89,13 @@ public final class Conditions {
             return want != null && t.pkg != null && (t.pkg.equals(want) || t.pkg.startsWith(want));
         }
         if (IDLE.equals(n)) return t.settled;
+        return false;
+    }
+
+    /** True when any row's words contain the given text (case-insensitive). */
+    public static boolean hasText(PruneResult t, String want) {
+        if (t == null || want == null) return false;
+        for (PrunedNode p : t.nodes) if (p.label().toLowerCase().contains(want.toLowerCase())) return true;
         return false;
     }
 

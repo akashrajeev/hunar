@@ -309,7 +309,7 @@ public final class SlowPathAgent {
         sb.append("\"when_value\":string|null,\"why_summary\":string,\"fix_actions\":[{\"action\":string,\"text\":string|null}],");
         sb.append("\"verify_condition\":string}\n");
         sb.append("Allowed conditions: ime_covers_target, node_visible_above_ime, node_visible, view_id_present, ");
-        sb.append("text_present, dialog_text_present, dialog_dismissed, keyboard_hidden, app_in_foreground\n");
+        sb.append("text_present, text_absent, dialog_text_present, dialog_dismissed, keyboard_hidden, app_in_foreground\n");
         sb.append("Allowed actions: tap, tap_text, type, launch_app, hide_keyboard, retry_step, wait_for_node, scroll, back, dismiss_dialog\n");
         sb.append("Always end fix_actions with retry_step.\n");
         sb.append("Failure: ").append(f.kind).append(" on step ").append(f.stepId).append(" - ").append(f.message).append('\n');

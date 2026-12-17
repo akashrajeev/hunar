@@ -66,6 +66,7 @@ public final class Agent {
     public volatile FailureRecord lastFailure;
     public volatile String stagedPreview = "";
     public volatile String stagedWhy = "";
+    public volatile String stagedRunId = "";
     public volatile int stagedVersion;
     public volatile String activeSkillId = "";
     /** Set when a job cannot start until the person gives one value, such as a one-time code. */
@@ -761,7 +762,12 @@ public final class Agent {
                 String source = "rule";
                 engineNote = "";
 
-                if (!EngineManager.K_STUB.equals(engine.kind())) {
+                // A correction the rule compiler understands is compiled on the phone with no model
+                // load at all. The model is only consulted when no specific rule recognises the words.
+                SkillPatch rulePatch = SkillPatch.fromText(fixText, failure, skill);
+                boolean specificRule = rulePatch.source != null && !"rule-default".equals(rulePatch.source);
+
+                if (!specificRule && !EngineManager.K_STUB.equals(engine.kind())) {
                     try {
                         engine.load();
                         String prompt = SlowPathAgent.buildPatchPrompt(failure, tree, fixText, skill);
@@ -786,8 +792,8 @@ public final class Agent {
                     }
                 }
                 if (patch == null) {
-                    patch = SkillPatch.fromText(fixText, failure, skill);
-                    source = patch.source;
+                    patch = rulePatch;
+                    source = patch.source == null ? "rule" : patch.source;
                 }
                 List<String> problems = patch.problems(skill);
                 if (!problems.isEmpty()) {
@@ -804,8 +810,11 @@ public final class Agent {
                 repo.stagePending(activeSkillId, yaml, patch.label(), failure.kind, patch.why, source,
                         SkillRepo.KIND_GUARD);
 
+                final String fixRunId = "fix-" + System.currentTimeMillis();
+                stagedRunId = fixRunId;
                 com.hunar.agent.core.TraceEvent staged = new com.hunar.agent.core.TraceEvent();
                 staged.kind = com.hunar.agent.core.TraceEvent.GUARD_STAGED;
+                staged.runId = fixRunId;
                 staged.detail = patch.why;
                 staged.action = patch.label();
                 staged.result = source;
@@ -860,6 +869,7 @@ public final class Agent {
                     lastBanner = "guard committed - v" + v + " - sha " + (sha.length() > 12 ? sha.substring(0, 12) : sha);
                     com.hunar.agent.core.TraceEvent c = new com.hunar.agent.core.TraceEvent();
                     c.kind = com.hunar.agent.core.TraceEvent.COMMIT;
+                    c.runId = stagedRunId;
                     c.action = "v" + v;
                     c.result = "committed";
                     c.detail = "sha256 " + (sha.length() > 12 ? sha.substring(0, 12) : sha);

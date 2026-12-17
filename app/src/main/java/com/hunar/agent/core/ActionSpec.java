@@ -26,6 +26,8 @@ public final class ActionSpec {
     public static final String HOME = "home";
     /** Event-driven pause: wait until the screen settles (or a named thing appears). */
     public static final String WAIT = "wait";
+    /** Press Back until the named text appears (or tries run out): climbs out of sub-screens and IME. */
+    public static final String BACK_UNTIL = "back_until";
 
     public String action = "";
     public Selector selector = new Selector();
@@ -59,7 +61,7 @@ public final class ActionSpec {
                 || SCROLL.equals(action) || BACK.equals(action) || DISMISS_DIALOG.equals(action)
                 || SEND.equals(action) || PAY.equals(action) || DELETE.equals(action)
                 || OPEN_URL.equals(action) || SCROLL_UNTIL.equals(action) || READ.equals(action)
-                || HOME.equals(action) || WAIT.equals(action);
+                || HOME.equals(action) || WAIT.equals(action) || BACK_UNTIL.equals(action);
     }
 
     public Map<String, Object> toMap() {

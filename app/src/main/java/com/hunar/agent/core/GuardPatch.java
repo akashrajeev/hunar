@@ -19,6 +19,8 @@ public final class GuardPatch {
     public final List<Map<String, Object>> fixActions = new ArrayList<Map<String, Object>>();
     public String verifyCondition = "";
     public String verifySelectorViewId;
+    /** Text the verify condition looks for (text_present / text_absent). */
+    public String verifyValue;
     public int verifyTimeoutMs = 2000;
     public String source = "rule";
     public String failureKind = "";
@@ -35,6 +37,7 @@ public final class GuardPatch {
         for (Map<String, Object> a : Y.maps(m, "fix_actions")) p.fixActions.add(a);
         p.verifyCondition = Y.str(m, "verify_condition", "");
         p.verifySelectorViewId = Y.str(m, "verify_view_id", null);
+        p.verifyValue = Y.str(m, "verify_value", null);
         p.verifyTimeoutMs = Y.i(m, "verify_timeout_ms", 2000);
         p.source = Y.str(m, "source", "model");
         p.failureKind = Y.str(m, "failure_kind", "");
@@ -52,6 +55,7 @@ public final class GuardPatch {
         m.put("fix_actions", new ArrayList<Object>(fixActions));
         m.put("verify_condition", verifyCondition);
         if (verifySelectorViewId != null) m.put("verify_view_id", verifySelectorViewId);
+        if (verifyValue != null) m.put("verify_value", verifyValue);
         m.put("verify_timeout_ms", Integer.valueOf(verifyTimeoutMs));
         m.put("source", source);
         m.put("failure_kind", failureKind);
@@ -80,6 +84,7 @@ public final class GuardPatch {
             Map<String, Object> verify = Y.map();
             verify.put("condition", verifyCondition);
             if (verifySelectorViewId != null) verify.put("selector", Y.map("view_id", verifySelectorViewId));
+            if (verifyValue != null) verify.put("value", verifyValue);
             verify.put("timeout_ms", Integer.valueOf(verifyTimeoutMs));
             g.put("verify", verify);
         }

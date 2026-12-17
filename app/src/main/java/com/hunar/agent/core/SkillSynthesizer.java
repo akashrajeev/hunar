@@ -63,6 +63,12 @@ public final class SkillSynthesizer {
             if (ActionSpec.OPEN_URL.equals(s.action)) sawUrl = true;
         }
         if (!sawLaunch && sawUrl) first = "";
+        // A cross-app job ends in the last app it opened, so that is the app the completion check
+        // (and the person) should expect in the foreground at the end.
+        String lastApp = first;
+        for (RecordedStep s : usable) {
+            if (ActionSpec.LAUNCH_APP.equals(s.action) && s.pkg != null && !s.pkg.trim().isEmpty()) lastApp = s.pkg.trim();
+        }
 
         // Count the steps that will actually be written: same-app launches fold into the opening step.
         int written = 0;
@@ -144,8 +150,8 @@ public final class SkillSynthesizer {
         if (doneText != null && !doneText.trim().isEmpty()) {
             completion.add(Y.map("condition", Conditions.TEXT_PRESENT, "value", doneText.trim(),
                     "timeout_ms", Integer.valueOf(4000)));
-        } else if (!first.isEmpty()) {
-            completion.add(Y.map("condition", Conditions.APP_IN_FOREGROUND, "value", first,
+        } else if (!lastApp.isEmpty()) {
+            completion.add(Y.map("condition", Conditions.APP_IN_FOREGROUND, "value", lastApp,
                     "timeout_ms", Integer.valueOf(4000)));
         } else if (sawUrl) {
             completion.add(Y.map("condition", Conditions.IDLE, "timeout_ms", Integer.valueOf(1500)));

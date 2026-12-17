@@ -1378,6 +1378,9 @@ public final class Harness {
             check("cross-app: the read slot is declared and used", crossSyn.skill.slots().containsKey("answer")
                     && crossSyn.skill.toYaml().contains("{{answer}}"), crossSyn.skill.toYaml());
             check("cross-app: the typed value becomes its own slot", crossSyn.skill.slots().containsKey("title"), crossSyn.skill.toYaml());
+            check("cross-app: completion expects the last app opened",
+                    "com.example.notes".equals(Y.str(crossSyn.skill.completion().get(0), "value", "")),
+                    crossSyn.skill.completion().toString());
         }
 
         // home and wait are known actions, and Interpreter dispatches home.
@@ -1686,6 +1689,19 @@ public final class Harness {
         check("back_until: the heuristic compiles a back_until action with the start text",
                 "back_until".equals(Y.str(HeuristicCompiler.compile("go back first", new FailureRecord(FailureRecord.VERIFY_FAILED, "s1", "x"),
                         new SkillDoc(wifiWithGuard(false))).fixActions.get(0), "action", "")), "");
+
+        // A model that puts visible words in view_id ("Wi-Fi") still taps the right row.
+        SlowPathAgent.Result mislabel = new SlowPathAgent().explore("tap wifi", null, new HashMap<String, String>(), new StuckUi() {
+            public PruneResult snapshot() {
+                PruneResult t = super.snapshot();
+                t.nodes.get(0).text = "Wi-Fi";
+                t.nodes.get(0).viewId = "android:id/title";
+                return t;
+            }
+        }, new ScriptedEngine(new String[]{"{\"action\":\"tap\",\"view_id\":\"Wi-Fi\"}", "{\"action\":\"done\"}"}), new Silent(), 5);
+        check("slow path: words placed in view_id are treated as text, not a missing id",
+                mislabel.ok && mislabel.recorded.size() == 1 && "Wi-Fi".equals(mislabel.recorded.get(0).text),
+                String.valueOf(mislabel.failure == null ? "" : mislabel.failure.message));
 
         // Calculator: the display and the key both say "7". A walk that tapped by resource id must
         // record the id alongside the words so replay binds the key, not an ambiguity.

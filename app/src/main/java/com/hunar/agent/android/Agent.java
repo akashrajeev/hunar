@@ -452,10 +452,14 @@ public final class Agent {
                     notifyObservers();
                     return;
                 }
+                // A typed value proves the finish only when typing was the last thing the walk did
+                // (a note body still on screen). After a launch/tap, the final app in the foreground
+                // is the honest completion check, not an earlier typed word.
                 String done = "";
-                for (int i = r.recorded.size() - 1; i >= 0; i--) {
-                    String v = r.recorded.get(i).value;
-                    if (v != null && !v.trim().isEmpty()) { done = v.trim(); break; }
+                com.hunar.agent.core.RecordedStep lastRec = r.recorded.isEmpty() ? null : r.recorded.get(r.recorded.size() - 1);
+                if (lastRec != null && com.hunar.agent.core.ActionSpec.TYPE.equals(lastRec.action)
+                        && lastRec.value != null && !lastRec.value.trim().isEmpty()) {
+                    done = lastRec.value.trim();
                 }
                 // A browser job that only opened a URL has no launch package to name as its app.
                 String startLabel = label;

@@ -173,6 +173,12 @@ public final class SlowPathAgent {
         a.action = name;
         String viewId = Y.str(m, "view_id", Y.str(m, "id", null));
         String text = Y.str(m, "text", null);
+        // A 4B model sometimes puts the visible words in the view_id field ("Wi-Fi"). A real
+        // resource id always has the package:id/name shape, so anything else is treated as text.
+        if (viewId != null && !viewId.contains(":") && !viewId.contains("/") && !viewId.trim().isEmpty()) {
+            if (text == null) text = viewId.trim();
+            viewId = null;
+        }
         String desc = Y.str(m, "desc", Y.str(m, "content_desc", null));
         String hint = Y.str(m, "hint", null);
         String index = Y.str(m, "index", null);

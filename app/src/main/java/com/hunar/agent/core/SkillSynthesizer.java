@@ -135,6 +135,16 @@ public final class SkillSynthesizer {
         return r;
     }
 
+    /** What the approval card shows: the steps and slots, not the whole file. */
+    public static String preview(SkillDoc d) {
+        Map<String, Object> m = Y.map();
+        m.put("steps", Y.list(d.steps().toArray()));
+        if (!d.slots().isEmpty()) m.put("slots", d.slots());
+        m.put("completion_check", Y.list(d.completion().toArray()));
+        String out = SkillYaml.dump(m);
+        return out.length() > 1400 ? out.substring(0, 1400).trim() + "\n..." : out;
+    }
+
     /** The checks a written skill has to pass before it is worth saving. */
     public static List<String> problems(SkillDoc d) {
         List<String> out = new ArrayList<String>();

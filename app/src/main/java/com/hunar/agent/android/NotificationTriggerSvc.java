@@ -7,9 +7,11 @@ import android.util.Log;
 import com.hunar.agent.core.SkillDoc;
 
 /**
- * Notification triggers from the skill's triggers.notification_pkg. It only arms the skill and
- * tells the user; it never fires a run on its own, because a background tap sequence is exactly
- * the pattern the safety rules forbid.
+ * Notification triggers from the skill's triggers.notification_pkg.
+ *
+ * It arms the job and tells the person it is ready. It never runs one: a tap sequence that starts
+ * itself from a notification is exactly the pattern the safety rules forbid, and the person has to
+ * be the one who starts a job that ends in a booking or a payment.
  */
 public final class NotificationTriggerSvc extends NotificationListenerService {
     private static final String TAG = "HunarTrigger";
@@ -21,19 +23,16 @@ public final class NotificationTriggerSvc extends NotificationListenerService {
         Agent agent = Agent.get(this);
         for (String id : agent.repo.ids()) {
             SkillDoc skill = agent.repo.current(id);
-            if (pkg.equals(skill.notificationPkg())) {
-                Log.i(TAG, "trigger armed for " + id + " from " + pkg);
-                HunarAccessibilityService svc = HunarAccessibilityService.get();
-                if (svc != null && svc.overlay() != null) {
-                    svc.overlay().showBanner("trigger: " + pkg + " -> " + id + " is armed, open Hunar to run it", true);
-                    svc.overlay().setPill("Hunar - trigger ready");
-                }
-                agent.statusDetail = "trigger: " + pkg + " -> " + id;
-                agent.notifyObservers();
-                // a trigger fires the run; the safety gate inside the runner still stops for
-                // anything that sends, pays or deletes
-                agent.runSkill(id, agent.defaultSlots(id));
+            String wanted = skill.notificationPkg();
+            if (wanted == null || wanted.trim().isEmpty() || !pkg.equals(wanted)) continue;
+            Log.i(TAG, "trigger armed for " + id + " from " + pkg);
+            HunarAccessibilityService svc = HunarAccessibilityService.get();
+            if (svc != null && svc.overlay() != null) {
+                svc.overlay().showBanner(skill.title() + " is ready. Open Hunar to run it.", true);
+                svc.overlay().setPill("Hunar - a job is ready");
             }
+            agent.statusDetail = skill.title() + " is ready to run.";
+            agent.notifyObservers();
         }
     }
 }

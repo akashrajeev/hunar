@@ -16,6 +16,8 @@ import com.hunar.agent.core.PatchValidator;
 import com.hunar.agent.core.PruneResult;
 import com.hunar.agent.core.RunRecord;
 import com.hunar.agent.core.SkillDoc;
+import com.hunar.agent.core.SkillRouter;
+import com.hunar.agent.core.SkillSynthesizer;
 import com.hunar.agent.core.SkillYaml;
 import com.hunar.agent.core.SlowPathAgent;
 import com.hunar.agent.core.Y;
@@ -108,18 +110,238 @@ public final class Agent {
     /** One user turn in the thread, and the entry point the chat bar calls. */
     public void submit(final String text) {
         if (text == null || text.trim().isEmpty()) return;
+        final String said = text.trim();
         com.hunar.agent.core.TraceEvent turn = new com.hunar.agent.core.TraceEvent();
         turn.kind = "user";
-        turn.detail = text.trim();
+        turn.detail = said;
         thread.add(turn);
         notifyObservers();
-        if ("paused".equals(status) || "staged".equals(status)) {
-            compileFix(text.trim());
-        } else {
-            Map<String, String> slots = defaultSlots(activeSkillId);
-            if (slots.containsKey("body")) slots.put("body", text.trim());
-            runSkill(activeSkillId, slots);
+
+        if ("staged".equals(status)
+                && SkillRepo.KIND_CREATE.equals(Y.str(repo.pendingMeta(activeSkillId), "kind", ""))) {
+            say("That new job is waiting on the card. Tap Keep if it looks right, or Discard.");
+            return;
         }
+        if ("paused".equals(status) || "staged".equals(status)) {
+            compileFix(said);
+            return;
+        }
+        if (isLearnRequest(said)) {
+            learn(learnGoal(said));
+            return;
+        }
+        SkillRouter.Match m = route(said);
+        if (m.confident()) {
+            Map<String, String> slots = defaultSlots(m.skill.id);
+            if (slots.containsKey("body")) slots.put("body", said);
+            runSkill(m.skill.id, slots);
+            return;
+        }
+        if (m.skill != null && m.runnerUp != null) {
+            say("That could be \"" + m.skill.title + "\" or \"" + m.runnerUp.title
+                    + "\". Tell me which one and I will run it.");
+            return;
+        }
+        if (m.skill != null) {
+            String phrase = m.skill.phrases.isEmpty() ? m.skill.title : m.skill.phrases.get(0);
+            say("That sounds closest to \"" + m.skill.title + "\". If that is the one, say \""
+                    + phrase + "\", or tap Teach and I will walk a new one.");
+            return;
+        }
+        say("I do not have a job for that yet. Tap Teach and I will try it once on this app, then write down what worked.");
+    }
+
+    public static final String LEARN_WORD = "learn";
+    public static final String TEACH_WORD = "teach me";
+
+    /** "learn book a train" or "teach me book a train" both start a walk. */
+    static boolean isLearnRequest(String said) {
+        String s = said == null ? "" : said.trim().toLowerCase();
+        return s.equals(LEARN_WORD) || s.equals("teach") || s.startsWith(LEARN_WORD + " ")
+                || s.startsWith(TEACH_WORD + " ") || s.startsWith("teach ");
+    }
+
+    static String learnGoal(String said) {
+        String s = said == null ? "" : said.trim();
+        String lower = s.toLowerCase();
+        if (lower.startsWith(TEACH_WORD)) return s.substring(TEACH_WORD.length()).trim();
+        if (lower.startsWith("teach")) return s.substring(5).trim();
+        if (lower.startsWith(LEARN_WORD)) return s.substring(LEARN_WORD.length()).trim();
+        return s;
+    }
+
+    /** The skills the router chooses between, from the level-0 headers. */
+    public java.util.List<SkillRouter.Candidate> candidates() {
+        java.util.List<SkillRouter.Candidate> out = new java.util.ArrayList<SkillRouter.Candidate>();
+        for (Map<String, Object> header : repo.index()) {
+            String id = Y.str(header, "skill_id", "");
+            if (id.isEmpty()) continue;
+            String title = Y.str(header, "title", "");
+            String app = Y.str(header, "app_label", "");
+            List<Object> phrases = Y.list(header, "voice_phrases");
+            if (title.isEmpty() || phrases.isEmpty()) {
+                // an index written by an older build: read that one skill instead
+                SkillDoc d = repo.current(id);
+                if (title.isEmpty()) title = d.title();
+                if (app.isEmpty()) app = d.appLabel();
+                if (phrases.isEmpty()) phrases = d.voicePhrases();
+            }
+            out.add(SkillRouter.Candidate.of(id, title, app, phrases));
+        }
+        return out;
+    }
+
+    public SkillRouter.Match route(String said) {
+        return SkillRouter.route(said, candidates());
+    }
+
+    /** Plain sentence in the thread. */
+    void say(String text) {
+        com.hunar.agent.core.TraceEvent t = new com.hunar.agent.core.TraceEvent();
+        t.kind = com.hunar.agent.core.TraceEvent.SAY;
+        t.detail = text;
+        thread.add(t);
+        notifyObservers();
+    }
+
+    String appLabel(String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return "";
+        try {
+            android.content.pm.PackageManager pm = ctx.getPackageManager();
+            return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg.trim(), 0)));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Walks whatever app is in front, once, with the model, and writes down what worked as a skill.
+     * Nothing is saved until the person keeps it: the draft waits on the same one-tap card a guard
+     * does.
+     */
+    public void learn(final String goal) {
+        final String g = goal == null ? "" : goal.trim();
+        if (g.isEmpty()) {
+            say("Tell me the job first, then tap Teach.");
+            return;
+        }
+        io.execute(new Runnable() {
+            public void run() {
+                HunarAccessibilityService svc = HunarAccessibilityService.get();
+                if (svc == null) {
+                    status = "error";
+                    statusDetail = "Accessibility service is off. Turn Hunar on in Settings > Accessibility.";
+                    say(statusDetail);
+                    notifyObservers();
+                    return;
+                }
+                if (EngineManager.K_STUB.equals(engine.kind())) {
+                    say("Learning a new job needs a model. Attach one under Model, then ask me again.");
+                    return;
+                }
+                String pkg = svc.foregroundPackage();
+                String label = appLabel(pkg);
+                status = "learning";
+                statusDetail = "walking " + (label.isEmpty() ? "this app" : label) + " once";
+                say("I will try this once, slowly, and write down what worked.");
+                notifyObservers();
+
+                final int[] lastRows = new int[]{0};
+                final ExecutorUi live = new ExecutorUi(svc);
+                Interpreter.Ui counting = new Interpreter.Ui() {
+                    public PruneResult snapshot() {
+                        PruneResult t = live.snapshot();
+                        if (t != null) lastRows[0] = t.prunedCount();
+                        return t;
+                    }
+                    public boolean launchApp(String p) { return live.launchApp(p); }
+                    public boolean tap(com.hunar.agent.core.PrunedNode n) { return live.tap(n); }
+                    public boolean tapText(String s) { return live.tapText(s); }
+                    public boolean setText(com.hunar.agent.core.PrunedNode n, String s) { return live.setText(n, s); }
+                    public boolean hideKeyboard() { return live.hideKeyboard(); }
+                    public boolean back() { return live.back(); }
+                    public boolean scroll(com.hunar.agent.core.PrunedNode n, boolean f) { return live.scroll(n, f); }
+                    public boolean waitFor(com.hunar.agent.core.Condition c, int ms) { return live.waitFor(c, ms); }
+                };
+                long startedAt = System.currentTimeMillis();
+                SlowPathAgent.Result r;
+                try {
+                    engine.load();
+                    r = new SlowPathAgent().explore(g, null, new LinkedHashMap<String, String>(),
+                            counting, engine.engine(), new LiveListener(svc),
+                            SlowPathAgent.MAX_LEARN_ACTIONS);
+                } catch (Exception e) {
+                    String why = e.getMessage();
+                    if (why == null || why.trim().isEmpty()) why = "the model did not answer.";
+                    say("I could not walk it. " + why);
+                    status = "idle";
+                    statusDetail = "";
+                    notifyObservers();
+                    return;
+                } finally {
+                    engine.unload();
+                }
+
+                // The walk is shown as a run block, so the person can see what it did before keeping it.
+                String runId = "learn-" + System.currentTimeMillis();
+                for (int i = 0; i < thread.size(); i++) {
+                    com.hunar.agent.core.TraceEvent e = thread.get(i);
+                    if (e.runId.isEmpty() && (com.hunar.agent.core.TraceEvent.ACTION.equals(e.kind)
+                            || com.hunar.agent.core.TraceEvent.GUARD.equals(e.kind)
+                            || com.hunar.agent.core.TraceEvent.NOTE.equals(e.kind))) {
+                        e.runId = runId;
+                    }
+                }
+                com.hunar.agent.core.TraceEvent summary = new com.hunar.agent.core.TraceEvent();
+                summary.kind = com.hunar.agent.core.TraceEvent.SUMMARY;
+                summary.runId = runId;
+                summary.stepId = String.valueOf(r.recorded.size());
+                summary.detail = String.valueOf(lastRows[0]);
+                summary.ok = !r.recorded.isEmpty();
+                summary.path = "slow";
+                summary.modelConsulted = true;
+                summary.latencyMs = System.currentTimeMillis() - startedAt;
+                thread.add(summary);
+
+                String done = "";
+                for (int i = r.recorded.size() - 1; i >= 0; i--) {
+                    String v = r.recorded.get(i).value;
+                    if (v != null && !v.trim().isEmpty()) { done = v.trim(); break; }
+                }
+                SkillSynthesizer.Result syn = SkillSynthesizer.fromTrace(g, pkg, label, r.recorded, done);
+                if (!syn.ok()) {
+                    say("I stopped before writing that down. " + syn.problem + ".");
+                    status = "idle";
+                    statusDetail = "";
+                    notifyObservers();
+                    return;
+                }
+                String id = syn.skill.id();
+                if (repo.currentYaml(id) != null) {
+                    say("I already have a job called \"" + syn.skill.title() + "\", so I did not overwrite it.");
+                    status = "idle";
+                    statusDetail = "";
+                    notifyObservers();
+                    return;
+                }
+                String where = label.isEmpty() ? pkg : label;
+                repo.stagePending(id, syn.skill.toYaml(), "", "", "learned from one run in " + where,
+                        "model", SkillRepo.KIND_CREATE);
+                activeSkillId = id;
+                stagedWhy = "learned from one run in " + where;
+                stagedPreview = SkillSynthesizer.preview(syn.skill);
+                stagedVersion = 1;
+                status = "staged";
+                statusDetail = "a new job is waiting for one tap";
+                say("That took " + r.recorded.size() + " steps. Keep it and it runs from the file next time, with no model.");
+                if (svc.overlay() != null) {
+                    svc.overlay().showApproval("Keep this job?", stagedWhy, stagedPreview,
+                            "new skill - " + id, approveCallbacks(svc));
+                    svc.overlay().setPill("Hunar - keep this job?");
+                }
+                notifyObservers();
+            }
+        });
     }
 
     /** An attached image is a turn. Reading it needs a vision model, so the slot answers honestly. */
@@ -420,9 +642,15 @@ public final class Agent {
     public void approve() {
         io.execute(new Runnable() {
             public void run() {
+                boolean creating = SkillRepo.KIND_CREATE.equals(
+                        Y.str(repo.pendingMeta(activeSkillId), "kind", SkillRepo.KIND_GUARD));
                 int v = repo.commitPending(activeSkillId);
                 status = "idle";
                 statusDetail = v < 0 ? "nothing staged" : "committed v" + v + " - model unloaded";
+                if (v > 0 && creating) {
+                    say("Kept. \"" + repo.current(activeSkillId).title()
+                            + "\" is in the library now, and it runs without the model.");
+                }
                 if (v > 0) {
                     String sha = repo.ledger(activeSkillId).isEmpty() ? ""
                             : String.valueOf(repo.ledger(activeSkillId).get(repo.ledger(activeSkillId).size() - 1).get("sha256"));

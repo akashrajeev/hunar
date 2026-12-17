@@ -154,6 +154,10 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 - Accessibility screen read with IME bounds, dialog windows merged.
 - Pruner with occlusion marking and the numbered prompt format.
 - Deterministic runner: steps, guards, waits, completion checks, ambiguity stop.
+- Routing by the words a skill declares. A tie or a sentence that fits nothing is said out loud
+  instead of guessed, and the sentence names the phrasing it does know.
+- Teach: walks whatever app is in front once with the model, records what worked, and stages the new
+  skill for one tap on the same card a guard uses.
 - Recording a run on an unseen app and writing it back as a skill with slots, proven in the harness
   (a fake rail app: three actions, one skill, replay with no model, then the same skill with a
   different value). Not yet reachable from the app's own screens.
@@ -176,10 +180,17 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 - **LiteRT-LM is a slot.** There is no off-the-shelf `.litertlm` build of Qwen 3.5 4B; converting one
   is its own project.
 - **The loopback adapter needs you** to run `llama-server` yourself.
+- **Notification triggers only arm a job.** When a notification arrives from a package a skill names,
+  the app says that job is ready and waits; it never starts a tap sequence on its own. None of that
+  path has run on a device either.
 - **25 skills ship as definitions**, 24 in the shipped library plus the seeded Keep demo. None has
   run on a device. The harness executes all 24 against a fixture screen and the Keep skill against a
   fake phone, which proves the steps, conditions and completion checks are coherent and proves
   nothing about a real app. Cross-app chaining and a benchmark suite are not built.
+- **Teach has never run on a phone.** Tapping it needs the accessibility service, a loaded model and
+  a real app in front; none of that has happened. The pieces either side of it are covered by the
+  JVM checks, the wiring between them is not, and the staging path is Android code the harness
+  cannot reach.
 - **The second app is unverified.** Its selectors are text ("Battery", "Battery Saver"), resolved at
   runtime, so they should survive a different Settings build - but that has not been tried.
 

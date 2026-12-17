@@ -98,6 +98,21 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         TextView title = Ui.sans(this, "Hunar", 17f, Tokens.NAVY);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         head.addView(title, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView teach = Ui.sans(this, "Teach", 12.5f, Tokens.ORANGE);
+        teach.setTypeface(Tokens.SANS_MEDIUM);
+        teach.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
+        teach.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                String text = input == null ? "" : input.getText().toString().trim();
+                if (text.isEmpty()) {
+                    micState.setText("Tell me the job first, then tap Teach.");
+                    return;
+                }
+                input.setText("");
+                agent.learn(text);
+            }
+        });
+        head.addView(teach);
         TextView model = Ui.sans(this, "Model", 12.5f, Tokens.GRAY);
         model.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
         model.setOnClickListener(new View.OnClickListener() {
@@ -294,7 +309,8 @@ public final class ChatActivity extends Activity implements Agent.Observer {
             buf.add(e);
         }
         if (currentRun != null) thread.addView(runBlock(currentRun, buf, true));
-        if ("running".equals(agent.status) || "compiling".equals(agent.status)) {
+        if ("running".equals(agent.status) || "compiling".equals(agent.status)
+                || "learning".equals(agent.status)) {
             thread.addView(sayBlock(agent.statusDetail == null ? "Working on it." : agent.statusDetail));
         }
         scroll.post(new Runnable() {

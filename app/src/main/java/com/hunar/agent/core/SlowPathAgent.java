@@ -10,6 +10,8 @@ import java.util.Map;
  */
 public final class SlowPathAgent {
     public static final int MAX_ACTIONS = 5;
+    /** A job being learned walks further than a guard being compiled: a flow is not five taps. */
+    public static final int MAX_LEARN_ACTIONS = 14;
 
     public static final class Result {
         public boolean ok;
@@ -26,15 +28,20 @@ public final class SlowPathAgent {
 
     public Result explore(String goal, SkillDoc skill, Map<String, String> slots, Interpreter.Ui ui,
                           InferenceEngine engine, Interpreter.Listener l) {
+        return explore(goal, skill, slots, ui, engine, l, MAX_ACTIONS);
+    }
+
+    public Result explore(String goal, SkillDoc skill, Map<String, String> slots, Interpreter.Ui ui,
+                          InferenceEngine engine, Interpreter.Listener l, int maxActions) {
         Result r = new Result();
         if (engine == null) {
             r.failure = new FailureRecord(FailureRecord.NO_ENGINE, "", "no inference engine configured");
             return r;
         }
         StringBuilder log = new StringBuilder();
-        for (int i = 0; i < MAX_ACTIONS; i++) {
+        for (int i = 0; i < maxActions; i++) {
             PruneResult t = ui.snapshot();
-            String prompt = buildPrompt(goal, t, i);
+            String prompt = buildPrompt(goal, t, i, maxActions);
             String reply;
             try {
                 reply = engine.complete(prompt, 512);
@@ -73,7 +80,7 @@ public final class SlowPathAgent {
             }
             if (rs.usable()) r.recorded.add(rs);
         }
-        r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "hit the " + MAX_ACTIONS + " action bound without finishing");
+        r.failure = new FailureRecord(FailureRecord.UNKNOWN, "", "hit the " + maxActions + " action bound without finishing");
         r.transcript = log.toString();
         return r;
     }
@@ -132,6 +139,10 @@ public final class SlowPathAgent {
     }
 
     public static String buildPrompt(String goal, PruneResult t, int turn) {
+        return buildPrompt(goal, t, turn, MAX_ACTIONS);
+    }
+
+    public static String buildPrompt(String goal, PruneResult t, int turn, int maxActions) {
         StringBuilder sb = new StringBuilder();
         sb.append("You are the planner inside an Android automation agent. ");
         sb.append("You see one pruned screen tree. Reply with exactly one JSON object, no prose.\n");
@@ -142,7 +153,7 @@ public final class SlowPathAgent {
         sb.append("If two rows could be the target, or the goal is unclear, reply give_up. ");
         sb.append("Never invent ids. Never send, pay or delete.\n");
         sb.append("Goal: ").append(goal).append('\n');
-        sb.append("Turn: ").append(turn + 1).append(" of ").append(MAX_ACTIONS).append('\n');
+        sb.append("Turn: ").append(turn + 1).append(" of ").append(maxActions).append('\n');
         sb.append("Tree:\n").append(t == null ? "(no screen)" : t.promptText()).append('\n');
         return sb.toString();
     }

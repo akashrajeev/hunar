@@ -42,6 +42,7 @@ public final class Harness {
         testShippedSkillsRun();
         testSettleCondition();
         testSynthesizeFromTrace();
+        testRouter();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
@@ -965,6 +966,57 @@ public final class Harness {
         SkillSynthesizer.Result refused = SkillSynthesizer.fromTrace(goal, pkg, "Rail", tooLong, "Ernakulam");
         check("new app: a job longer than the runner's bound is refused, not truncated",
                 !refused.ok() && refused.problem.contains("bounded"), refused.problem);
+    }
+
+    /** The router: the words pick the job, and a tie is said out loud instead of guessed. */
+    static void testRouter() {
+        java.util.List<SkillRouter.Candidate> skills = new java.util.ArrayList<SkillRouter.Candidate>();
+        skills.add(SkillRouter.Candidate.of("log_update_to_keep", "Log an update to Keep", "Keep",
+                Y.list("save update to keep", "log note")));
+        skills.add(SkillRouter.Candidate.of("open_battery_saver", "Open battery saver", "Settings",
+                Y.list("open battery saver")));
+        skills.add(SkillRouter.Candidate.of("set_alarm_seven", "Set a 7 am alarm", "Clock",
+                Y.list("set a 7 am alarm")));
+        skills.add(SkillRouter.Candidate.of("open_wifi_settings", "Open Wi-Fi settings", "Settings",
+                Y.list("open wi-fi settings")));
+
+        SkillRouter.Match m = SkillRouter.route("log note", skills);
+        check("router: a declared phrase picks that job", m.confident() && "log_update_to_keep".equals(m.skill.id),
+                m.skill == null ? "no match" : m.skill.id + " score=" + m.score);
+        eq("router: it says which words it went on", "you said \"log note\"", m.why);
+
+        m = SkillRouter.route("please save update to keep", skills);
+        check("router: the phrase still wins inside a longer sentence",
+                m.confident() && "log_update_to_keep".equals(m.skill.id), m.skill == null ? "no match" : m.skill.id);
+
+        m = SkillRouter.route("open battery saver", skills);
+        check("router: a settings job is picked over its neighbours",
+                m.confident() && "open_battery_saver".equals(m.skill.id), m.skill == null ? "no match" : m.skill.id);
+
+        m = SkillRouter.route("set a 7 am alarm", skills);
+        check("router: the alarm job is picked", m.confident() && "set_alarm_seven".equals(m.skill.id),
+                m.skill == null ? "no match" : m.skill.id);
+
+        m = SkillRouter.route("open wi-fi settings", skills);
+        check("router: the wifi job is picked", m.confident() && "open_wifi_settings".equals(m.skill.id),
+                m.skill == null ? "no match" : m.skill.id);
+
+        m = SkillRouter.route("book a train to Kochi", skills);
+        check("router: a job it does not have matches nothing", !m.confident() && m.skill == null,
+                m.skill == null ? "" : m.skill.id + " score=" + m.score);
+        m = SkillRouter.route("open", skills);
+        check("router: one vague word matches nothing", !m.confident(), m.skill == null ? "" : m.skill.id);
+        m = SkillRouter.route("", skills);
+        check("router: an empty sentence matches nothing", !m.confident() && m.skill == null, "");
+
+        // Two jobs that answer to the same words: the app asks which, it does not pick.
+        java.util.List<SkillRouter.Candidate> twins = new java.util.ArrayList<SkillRouter.Candidate>();
+        twins.add(SkillRouter.Candidate.of("a", "Open wifi", "Settings", Y.list("open wifi")));
+        twins.add(SkillRouter.Candidate.of("b", "Open wifi again", "Settings", Y.list("open wifi")));
+        m = SkillRouter.route("open wifi", twins);
+        check("router: a tie is refused, not guessed", !m.confident() && m.skill != null && m.runnerUp != null,
+                m.skill == null ? "no match" : m.skill.id + " vs " + (m.runnerUp == null ? "-" : m.runnerUp.id)
+                        + " " + m.score + "/" + m.runnerUpScore);
     }
 
 }

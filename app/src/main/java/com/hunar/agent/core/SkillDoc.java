@@ -92,6 +92,8 @@ public final class SkillDoc {
         Map<String, Object> m = Y.map();
         m.put("skill_id", id());
         m.put("version", Integer.valueOf(version()));
+        m.put("title", title());
+        m.put("app_label", appLabel());
         m.put("package", targetPkg());
         m.put("guards", Integer.valueOf(guardCount()));
         m.put("voice_phrases", voicePhrases());

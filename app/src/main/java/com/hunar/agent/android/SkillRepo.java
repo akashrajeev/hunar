@@ -112,8 +112,14 @@ public final class SkillRepo {
     public File pendingMetaFile(String id) { return new File(dir(id), "pending.meta.json"); }
 
     public void stagePending(String id, String yaml, String guardId, String failureKind, String why, String source) {
+        stagePending(id, yaml, guardId, failureKind, why, source, KIND_GUARD);
+    }
+
+    /** A staged guard edits a skill that exists; a staged create is a whole skill waiting to be kept. */
+    public void stagePending(String id, String yaml, String guardId, String failureKind, String why, String source, String kind) {
         write(pendingFile(id), yaml);
         Map<String, Object> meta = Y.map(
+                "kind", kind == null ? KIND_GUARD : kind,
                 "guard_id", guardId,
                 "failure_kind", failureKind == null ? "" : failureKind,
                 "why", why == null ? "" : why,
@@ -121,6 +127,9 @@ public final class SkillRepo {
                 "ts", Long.valueOf(System.currentTimeMillis()));
         write(pendingMetaFile(id), Json.write(meta));
     }
+
+    public static final String KIND_GUARD = "guard";
+    public static final String KIND_CREATE = "create";
 
     public boolean hasPending(String id) { return pendingFile(id).exists(); }
 
@@ -133,6 +142,13 @@ public final class SkillRepo {
     public void discardPending(String id) {
         pendingFile(id).delete();
         pendingMetaFile(id).delete();
+        // A refused new skill must not leave an empty folder behind: ids() lists folders, so it
+        // would show up in the library as a skill with nothing in it.
+        File cur = currentFile(id);
+        if (!cur.exists()) {
+            File[] left = dir(id).listFiles();
+            if (left == null || left.length == 0) dir(id).delete();
+        }
     }
 
     /**
@@ -165,15 +181,19 @@ public final class SkillRepo {
         SkillDoc d = SkillDoc.parse(yaml);
         write(currentFile(id), yaml);
         write(versionFile(id, d.version()), yaml);
-        appendLedger(id, Y.map(
-                "type", "guard",
+        String kind = Y.str(meta, "kind", KIND_GUARD);
+        Map<String, Object> entry = Y.map(
+                "type", kind,
                 "skill_id", id,
                 "version", Integer.valueOf(d.version()),
                 "sha256", Hashing.sha256(yaml),
-                "guard_id", Y.str(meta, "guard_id", ""),
-                "failure_kind", Y.str(meta, "failure_kind", ""),
                 "why", Y.str(meta, "why", ""),
-                "source", Y.str(meta, "source", "")));
+                "source", Y.str(meta, "source", ""));
+        if (KIND_GUARD.equals(kind)) {
+            entry.put("guard_id", Y.str(meta, "guard_id", ""));
+            entry.put("failure_kind", Y.str(meta, "failure_kind", ""));
+        }
+        appendLedger(id, entry);
         discardPending(id);
         writeIndex();
         return d.version();

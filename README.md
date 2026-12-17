@@ -93,15 +93,21 @@ Run history is a SQLite table with an FTS5 index and a LIKE fallback for builds 
 draggable 48dp pill docks to the edge and remembers where it was. The correction card docks to the
 half of the screen the target field is not in, so it never covers what it is asking about.
 
-**Engine.** `InferenceEngine` is the only seam between the runner and a model. Four adapters:
-`LlamaBroEngine` (llama-bro 2.4.0-alpha, llama.cpp b13151, real code, linked into the APK),
-`LlamaCppHttpEngine` (speaks to a `llama-server` you run yourself), `LiteRtLmEngineSlot` (slot, throws
-with the reason), `StubEngine` (no model, the planner always stops). Weights are loaded only for the
-slow path and closed in a `finally` the moment a guard is compiled.
+**Engine.** The model this app runs is a **GGUF file, executed by llama.cpp** through
+`LlamaBroEngine` (llama-bro 2.4.0-alpha, llama.cpp b13151, linked into the APK). There is no LiteRT
+engine in this build: `LiteRtLmEngineSlot` is a slot that throws with the reason, and no `.litertlm`
+file is loaded anywhere. `InferenceEngine` is the only seam between the runner and a model, and the
+other two adapters are `LlamaCppHttpEngine` (speaks to a `llama-server` you run yourself) and
+`StubEngine` (no model, the planner always stops). Weights are loaded only for the slow path and
+closed in a `finally` the moment a guard is compiled.
 
-**Model screen.** Attach a `.gguf` through the system picker (copied into app-private storage) or
-download one once (resumable, SHA-256 checked). Size, architecture and quant are read from the file
-header, never the filename. Backend (NPU / GPU / CPU), context size and threads are choices, with a
+**Model screen.** Attach a `.gguf` through the system picker (copied into app-private storage), or
+let the app fetch it from the one source the build is pinned to. The pin is a repository, a file name,
+a byte count and a sha256, in `ModelSpec`; Q4_0 is the default at 2.41 GB and Q4_K_M the alternative
+at 2.55 GB, and the button carries the size before anything starts. The download resumes with a Range
+request, a Stop stops it, and a file that arrives at the wrong byte count or the wrong hash is
+deleted rather than loaded, so a partial file cannot reach the loader. Size, architecture and quant
+are read from the file header, never the filename. Backend (NPU / GPU / CPU), context size and threads are choices, with a
 fit estimate against real free memory and a warning when a K-quant would fall back to the CPU on the
 NPU. One status line, always one of: not attached, attached but unverified, verified, loaded, failed
 with a plain reason.
@@ -144,8 +150,9 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 
 1. Install `hunar-debug.apk`. It is a debug build, so Android warns about an unknown source.
 2. Open Hunar. Settings, Accessibility, turn Hunar on. Without it the agent cannot see the screen.
-3. Tap **Model** in the header. Attach a GGUF (Qwen3.5-4B Q4_0 or Q4_1 for the NPU path; a K-quant
-   runs on CPU). Attach the `mmproj` file too if you want vision. Press **Verify the model**.
+3. Tap **Model** in the header. Either tap the pinned download (Qwen3.5 4B Q4_0, 2.41 GB, the one with
+   a native Hexagon kernel; Q4_K_M at 2.55 GB is the alternative and runs on the CPU) or attach your
+   own `.gguf`. Attach an `mmproj` too if you want images read. Press **Verify the model**.
 4. Back in the thread, run a skill. Two are seeded: a note-taking skill from the blueprint example,
    and one that opens Settings and Battery Saver.
 
@@ -166,7 +173,8 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 - Safety gate on send / pay / delete class actions.
 - Overlay with four states, docking, drag, keyguard suspend.
 - Run log with FTS5, metrics screen, thread trace.
-- Model screen: attach, download with resume and checksum, header parse, fit estimate, status line.
+- Model screen: attach, a pinned in-app download with resume, a byte-count and sha256 check before
+  the file is offered to the loader, header parse, fit estimate, status line.
 - llama-bro adapter compiled and linked, with real image tokens when an `mmproj` is attached.
 
 ## 8. What does not work yet, stated plainly

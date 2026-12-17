@@ -389,6 +389,9 @@ public final class Agent {
                     public boolean back() { return live.back(); }
                     public boolean scroll(com.hunar.agent.core.PrunedNode n, boolean f) { return live.scroll(n, f); }
                     public boolean waitFor(com.hunar.agent.core.Condition c, int ms) { return live.waitFor(c, ms); }
+                    public boolean openUrl(String url) { return live.openUrl(url); }
+                    public boolean home() { return live.home(); }
+                    public String resolveApp(String nameOrPkg) { return live.resolveApp(nameOrPkg); }
                 };
                 long startedAt = System.currentTimeMillis();
                 SlowPathAgent.Result r;

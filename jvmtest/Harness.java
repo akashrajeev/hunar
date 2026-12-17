@@ -1251,6 +1251,22 @@ public final class Harness {
         PruneResult pruned = new UiTreePruner().prune(root, "com.android.settings", 0, 3, 1);
         eq("pruner: an identical duplicate row is kept once", Integer.valueOf(1), Integer.valueOf(pruned.nodes.size()));
 
+        // Calculator: the display and the key both say "8"; only the key is clickable.
+        PruneResult calc = new PruneResult();
+        PrunedNode display = new PrunedNode();
+        display.idx = 1; display.role = "TXT"; display.text = "8"; display.enabled = true; display.clickable = false;
+        PrunedNode key = new PrunedNode();
+        key.idx = 2; key.role = "BTN"; key.text = "8"; key.enabled = true; key.clickable = true;
+        calc.nodes.add(display);
+        calc.nodes.add(key);
+        Selector eight = Selector.byText("8");
+        check("selector: same words on a display and a key resolves to the key",
+                eight.pick(calc) == key && eight.matchCount(calc) == 2, "");
+        PrunedNode key2 = new PrunedNode();
+        key2.idx = 3; key2.role = "BTN"; key2.text = "8"; key2.enabled = true; key2.clickable = true;
+        calc.nodes.add(key2);
+        check("selector: two real controls with the same words stay ambiguous", eight.pick(calc) == null, "");
+
         // Safety gate: payment-looking actions need confirm, ordinary taps do not.
         ActionSpec search = new ActionSpec();
         search.action = ActionSpec.TAP;
@@ -1670,6 +1686,56 @@ public final class Harness {
         check("back_until: the heuristic compiles a back_until action with the start text",
                 "back_until".equals(Y.str(HeuristicCompiler.compile("go back first", new FailureRecord(FailureRecord.VERIFY_FAILED, "s1", "x"),
                         new SkillDoc(wifiWithGuard(false))).fixActions.get(0), "action", "")), "");
+
+        // Calculator: the display and the key both say "7". A walk that tapped by resource id must
+        // record the id alongside the words so replay binds the key, not an ambiguity.
+        CalcUi calc = new CalcUi();
+        SlowPathAgent.Result walk = new SlowPathAgent().explore("press 7", null, new HashMap<String, String>(), calc,
+                new ScriptedEngine(new String[]{"{\"action\":\"tap\",\"view_id\":\"com.huawei.calculator:id/digit_7\"}", "{\"action\":\"done\"}"}),
+                new Silent(), 5);
+        check("calc: the walk tapped the key by id and finished", walk.ok && walk.recorded.size() == 1, String.valueOf(walk.failure == null ? "" : walk.failure.message));
+        SkillSynthesizer.Result syn = SkillSynthesizer.fromTrace("press 7", "com.huawei.calculator", "Calculator", walk.recorded, "");
+        check("calc: skill synthesis succeeds", syn.ok(), syn.problem);
+        if (syn.ok()) {
+            Map<String, Object> sel = Y.map(syn.skill.steps().get(1), "selector");
+            check("calc: an ambiguous label keeps the view id next to the words",
+                    "7".equals(Y.str(sel, "text", "")) && Y.str(sel, "view_id", "").endsWith("digit_7"), sel.toString());
+            CalcUi replayUi = new CalcUi();
+            Interpreter.Outcome replay = new Interpreter().run(syn.skill, new HashMap<String, String>(), replayUi, new Silent());
+            check("calc: fast-path replay binds the key, not the display", replay.ok && replayUi.keyTapped && replayUi.displayTapped == false,
+                    replay.trace.toString());
+        }
+    }
+
+    /** Calculator screen where both the display and the key read "7"; only the key has id digit_7. */
+    static final class CalcUi implements Interpreter.Ui {
+        boolean keyTapped, displayTapped;
+        public PruneResult snapshot() {
+            PruneResult t = new PruneResult();
+            t.pkg = "com.huawei.calculator";
+            t.settled = true;
+            PrunedNode display = new PrunedNode();
+            display.idx = 1; display.role = "TXT"; display.text = "7"; display.enabled = true;
+            display.x1 = 600; display.y1 = 100; display.x2 = 900; display.y2 = 200;
+            PrunedNode key = new PrunedNode();
+            key.idx = 2; key.role = "BTN"; key.text = "7"; key.viewId = "com.huawei.calculator:id/digit_7";
+            key.enabled = true; key.clickable = true; key.x1 = 50; key.y1 = 1500; key.x2 = 250; key.y2 = 1700;
+            t.nodes.add(display);
+            t.nodes.add(key);
+            return t;
+        }
+        public boolean launchApp(String pkg) { return true; }
+        public boolean tap(PrunedNode n) {
+            if (n != null && n.viewId.endsWith("digit_7")) keyTapped = true;
+            else displayTapped = true;
+            return true;
+        }
+        public boolean tapText(String s) { return true; }
+        public boolean setText(PrunedNode n, String s) { return true; }
+        public boolean hideKeyboard() { return true; }
+        public boolean back() { return true; }
+        public boolean scroll(PrunedNode n, boolean forward) { return true; }
+        public boolean waitFor(Condition c, int ms) { return Conditions.eval(c, snapshot()); }
     }
 
 }

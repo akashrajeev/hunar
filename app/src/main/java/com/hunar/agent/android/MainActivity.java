@@ -274,6 +274,8 @@ public final class MainActivity extends Activity implements Agent.Observer {
         }
         row.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
+                // Choosing a row makes it the job the Run / Run 20 repeats section acts on.
+                agent.activeSkillId = id;
                 Intent i = new Intent(MainActivity.this, SkillDetailActivity.class);
                 i.putExtra("skill_id", id);
                 startActivity(i);

@@ -245,7 +245,12 @@ public final class SlowPathAgent {
             r.text = blankToNull(node.text);
             r.desc = blankToNull(node.desc);
             r.hint = blankToNull(node.hint);
+            // Keep the resource id when there was no label at all, or when the same label appears
+            // on more than one row (display and key both saying "7"): on replay the id binds the
+            // exact control and the label is still the fallback on another build.
+            boolean ambiguousLabel = !node.label().isEmpty() && labelCount(t, node.label()) > 1;
             if (r.text == null && r.desc == null && r.hint == null) r.viewId = blankToNull(node.viewId);
+            else if (ambiguousLabel) r.viewId = blankToNull(node.viewId);
             String label = blankToNull(node.hint);
             if (label == null) label = blankToNull(node.desc);
             if (label == null) label = blankToNull(node.text);
@@ -263,6 +268,13 @@ public final class SlowPathAgent {
 
     static String blankToNull(String s) {
         return s == null || s.trim().isEmpty() ? null : s.trim();
+    }
+
+    static int labelCount(PruneResult t, String label) {
+        if (t == null || label == null) return 0;
+        int n = 0;
+        for (PrunedNode p : t.nodes) if (label.equalsIgnoreCase(p.label())) n++;
+        return n;
     }
 
     public static String buildPrompt(String goal, PruneResult t, int turn) {

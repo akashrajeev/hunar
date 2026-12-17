@@ -121,6 +121,12 @@ public final class HunarAccessibilityService extends AccessibilityService {
                 for (AccessibilityWindowInfo w : windows) {
                     int type = w.getType();
                     if (type != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
+                    // Status and navigation bars are TYPE_SYSTEM too. Their labels ("SIM 1HD call",
+                    // clock, battery) are not dialogs, so only windows with real dialog-sized bounds
+                    // are merged into the tree as [DIALOG].
+                    Rect wb = new Rect();
+                    w.getBoundsInScreen(wb);
+                    if (wb.height() < getResources().getDisplayMetrics().heightPixels / 5) continue;
                     AccessibilityNodeInfo wr = w.getRoot();
                     if (wr == null) continue;
                     int[] c2 = new int[]{0};

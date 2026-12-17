@@ -44,7 +44,12 @@ public final class RecordedStep {
         return text != null || desc != null || hint != null || viewId != null;
     }
 
-    /** How this step names its target, in the order the binder will try it. */
+    /**
+     * How this step names its target, in the order the binder will try it. The words come first
+     * and the resource id is kept as a disambiguator when one was recorded: the binder tries the
+     * id first and falls back to the words on another build, so a label that appears twice on
+     * screen (a calculator's display and its key) still binds to the right control.
+     */
     public Selector selector() {
         Selector s = new Selector();
         if (text != null && !text.trim().isEmpty()) {
@@ -53,9 +58,8 @@ public final class RecordedStep {
             s.desc = desc.trim();
         } else if (hint != null && !hint.trim().isEmpty()) {
             s.hint = hint.trim();
-        } else if (viewId != null && !viewId.trim().isEmpty()) {
-            s.viewId = viewId.trim();
         }
+        if (viewId != null && !viewId.trim().isEmpty()) s.viewId = viewId.trim();
         return s;
     }
 

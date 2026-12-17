@@ -152,6 +152,10 @@ public final class Interpreter {
         for (Map<String, Object> c : skill.completion()) {
             Condition cond = Condition.from(c);
             fillCondition(cond, slots);
+            if (Conditions.APP_IN_FOREGROUND.equals(cond.name) && cond.value != null
+                    && !cond.value.contains(".")) {
+                cond.value = ui.resolveApp(cond.value);
+            }
             if (!ui.waitFor(cond, cond.timeoutMs)) {
                 return fail(o, new Err(FailureRecord.COMPLETION_FAILED, lastStepId(skill), "completion check failed: " + cond.describe()));
             }

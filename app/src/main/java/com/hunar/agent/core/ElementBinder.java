@@ -105,6 +105,14 @@ public final class ElementBinder {
         List<PrunedNode> usable = new ArrayList<PrunedNode>();
         for (PrunedNode n : hits) if (n.enabled && !n.occluded) usable.add(n);
         if (usable.size() == 1) return usable.get(0);
+        // A calculator display and the button with the same digit both say "1". When several rows
+        // share the label but exactly one is actionable, that one is the control, not an ambiguity.
+        if (usable.size() > 1) {
+            PrunedNode act = null;
+            int count = 0;
+            for (PrunedNode n : usable) if (n.clickable || n.editable) { act = n; count++; }
+            if (count == 1) return act;
+        }
         if (usable.isEmpty() && hits.size() == 1) return hits.get(0);
         return null;
     }

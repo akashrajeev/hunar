@@ -102,6 +102,14 @@ public final class Selector {
         List<PrunedNode> usable = new ArrayList<PrunedNode>();
         for (PrunedNode n : hits) if (n.enabled && !n.occluded) usable.add(n);
         if (usable.size() == 1) return usable.get(0);
+        if (usable.size() > 1) {
+            // Several rows share the words; when exactly one is a real control (a calculator's
+            // display vs its "1" key), pick the control. Two controls stay ambiguous.
+            PrunedNode act = null;
+            int count = 0;
+            for (PrunedNode n : usable) if (n.clickable || n.editable) { act = n; count++; }
+            if (count == 1) return act;
+        }
         return null;
     }
 

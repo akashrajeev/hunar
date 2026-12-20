@@ -50,12 +50,42 @@ public final class Harness {
         testOvernightCore();
         testHarnessLoop();
         testBackUntil();
+        testOrderRoutine();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
     }
 
     // ---------- helpers ----------
+    static void testOrderRoutine() {
+        String first = "Order from Meera: 12 blue T-shirts. Total INR 4800. Delivery 24 Dec 2026.";
+        OrderRoutine.Fields example = new OrderRoutine.Fields(Y.map("customer", "Meera", "quantity", "12",
+                "item", "blue T-shirts", "amount", "4800", "due", "24 Dec 2026"));
+        OrderRoutine.Template template = OrderRoutine.teach(first, example);
+        check("orders: approved example compiles a reusable format", template != null, "could not teach");
+        if (template == null) return;
+        check("orders: format stores placeholders without customer values", !template.json().contains("Meera") && !template.json().contains("4800"), template.json());
+        OrderRoutine.Template restored = OrderRoutine.Template.fromJson(template.json());
+        OrderRoutine.Fields next = restored.match("Order from Arjun: 8 canvas bags. Total INR 3200. Delivery 26 Dec 2026.");
+        check("orders: new message matches without the model", next != null, "could not match");
+        if (next != null) {
+            eq("orders: customer varies", "Arjun", next.get("customer"));
+            eq("orders: quantity varies", "8", next.get("quantity"));
+            eq("orders: amount varies", "3200", next.get("amount"));
+            eq("orders: due date varies", "26 Dec 2026", next.dueLabel());
+            check("orders: reply uses the current customer and product", next.reply().contains("Arjun") && next.reply().contains("canvas bags") && !next.reply().contains("Meera"), next.reply());
+        }
+        check("orders: different format pauses", restored.match("Customer: Sana | Delivery: 27 Dec 2026 | Items: 5 notebooks | Total: INR 750") == null, "unexpected match");
+        check("orders: invalid delivery date pauses", restored.match("Order from Arjun: 8 canvas bags. Total INR 3200. Delivery 31 Feb 2026.") == null, "invalid date accepted");
+        OrderRoutine.Fields correction = new OrderRoutine.Fields(Y.map("customer", "Sana", "quantity", "5", "item", "notebooks", "amount", "750", "due", "27 Dec 2026"));
+        OrderRoutine.Template second = OrderRoutine.teach("Customer: Sana | Delivery: 27 Dec 2026 | Items: 5 notebooks | Total: INR 750", correction);
+        check("orders: new format can be learned after correction", second != null, "could not teach corrected format");
+        if (second != null) {
+            OrderRoutine.Fields fourth = second.match("Customer: Dev | Delivery: 28 Dec 2026 | Items: 9 desk lamps | Total: INR 2250");
+            check("orders: corrected format replays new values", fourth != null && fourth.get("customer").equals("Dev") && fourth.get("amount").equals("2250"), "replay incorrect");
+        }
+    }
+
     static void check(String name, boolean ok, String detail) {
         if (ok) { pass++; log.append("PASS  ").append(name).append('\n'); }
         else { fail++; log.append("FAIL  ").append(name).append("  <- ").append(detail).append('\n'); }

@@ -11,6 +11,31 @@ network; nothing is uploaded.
 
 Built for the iQOO Builders Cup, Productivity track. Zero root, Android 12+, public APIs only.
 
+## Flagship workflow — Order Desk
+
+For a small business that receives orders through messages, Hunar now turns a pasted or shared
+customer message into a reviewed order record, a delivery event draft in Android Calendar, and a
+reply draft. The user can invoke the Order Desk from Hunar's home screen or Android's text share menu.
+
+1. Paste a message, or try one of the labeled fictional orders. Process it using the attached local model.
+2. Review the five extracted fields (customer, quantity, product, total and delivery date). Approve
+   and save with **Remember this format** enabled. Hunar compiles the literal structure into a
+   parameterized format, stores it in a local SQLite database, and unloads the model.
+3. Process a different message of the same format. The deterministic matcher binds the new values
+   without inference. Review and save it. Open its calendar draft or use the generated reply.
+4. Process a message with a different structure. Hunar pauses. Enter the fields or use the local
+   model, approve the new format, and repeat with another message of that format.
+5. The Order Book shows saved records, total order value, model-free replays and learned formats.
+
+Orders and formats are app-private. Duplicate source messages return the existing order, and invalid
+amounts or dates require correction. The calendar and reply are drafts that the user reviews in the
+destination app. Model-free parsing is limited to approved message formats. Order Desk uses native
+Android intents for cross-app handoff and works without Accessibility Service permission.
+
+See [ORDER_DESK_DEVICE_REPORT.md](ORDER_DESK_DEVICE_REPORT.md) for the recorded flagship workflow
+and [OVERNIGHT_REPORT.md](OVERNIGHT_REPORT.md) for the earlier device verification. The JVM harness
+includes 275 checks, including Order Desk format learning, variable data replay and validation.
+
 ---
 
 ## 1. The problem, in one paragraph
@@ -28,15 +53,13 @@ and that the correction a person gives once is the most valuable data in the sys
 ```
 app/src/main/java/com/hunar/agent/core/      pure logic, no Android imports, JVM-tested
 app/src/main/java/com/hunar/agent/android/   Android layer: service, overlay, screens, storage, engine
-jvmtest/Harness.java                         194 checks over the core, runs on a desktop JVM
+jvmtest/Harness.java                         275 checks over the core, runs on a desktop JVM
 tools/build.sh                               the build (Gradle)
 tools/verify-apk.sh                          fails if any component named in the manifest is absent from the dex
 tools/sdk-setup.sh                           SDK packages the build needs
 mockups/                                     the screen directions explored before the build
 PLAN.md                                      what is being built in full, and in what order
 ```
-
-64 source files, about 8,400 lines.
 
 ## 3. The core loop
 
@@ -55,8 +78,8 @@ PLAN.md                                      what is being built in full, and in
 6. **Replay.** The next run takes the same path as before, hits the recorded condition, fires the
    guard, and passes. No model is loaded at any point in this path.
 
-The slow path (the model) proposes a *guard*, bounded to 5 actions, and only when the rule compiler
-cannot read the correction. It never drives a compiled run step by step.
+The correction compiler calls the model when the deterministic rules cannot read the correction.
+The resulting guard is bounded to 5 actions. Compiled runs use the deterministic interpreter.
 
 A job on an app that has no skill at all is the case this build is reaching for. `SlowPathAgent` can
 walk the app once, and every action it takes is written down in the shape a skill needs: the words on
@@ -74,7 +97,7 @@ drops unlabelled containers, keeps rows that can be addressed, and marks rows un
 `[OCCLUDED_BY_IME]`. The pruned tree is the compact numbered format the design notes call 3.3C, not a screenshot.
 
 **Runner.** `Interpreter` executes steps with per-step pre-conditions, post-conditions and timeouts.
-It waits on accessibility events, never on fixed sleeps. Bounded to 12 steps.
+It waits on accessibility events. Bounded to 18 steps.
 
 **Safety gate.** `SafetyGate` blocks any step whose action or label reads as send, pay, order, submit,
 delete, share or checkout until a blocking confirm is answered. Declining stops the run and writes it
@@ -166,9 +189,8 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
   instead of guessed, and the sentence names the phrasing it does know.
 - Teach: walks whatever app is in front once with the model, records what worked, and stages the new
   skill for one tap on the same card a guard uses.
-- Recording a run on an unseen app and writing it back as a skill with slots, proven in the harness
-  (a fake rail app: three actions, one skill, replay with no model, then the same skill with a
-  different value). Teach calls it; it has not run on a phone.
+- Recording a run on an unseen app and writing it back as a skill with slots, covered in the harness
+  and demonstrated on a physical phone with Calculator and a two-app Settings-to-Calculator routine.
 - Guard compile two ways (deterministic rules, validated model patch), one-tap approval, versioned
   YAML, append-only ledger with hashes.
 - Safety gate on send / pay / delete class actions.
@@ -176,32 +198,29 @@ java -cp /tmp/jvmout:<that jar> com.hunar.agent.jvmtest.Harness
 - Run log with FTS5, metrics screen, thread trace.
 - Model screen: attach, a pinned in-app download with resume, a byte-count and sha256 check before
   the file is offered to the loader, header parse, fit estimate, status line.
-- llama-bro adapter compiled and linked, with real image tokens when an `mmproj` is attached.
+- llama-bro adapter compiled, linked and used for local Qwen inference on a physical phone.
+- Order Desk learning from AI or user-reviewed fields, model-free replay of changing order values,
+  duplicate protection, local order book, and native Calendar handoff. The device demo recorded
+  5 fictional orders, 2 learned formats and 3 model-free replays with 2–6 ms field binding.
 
 ## 8. What does not work yet, stated plainly
 
-- **No device has run this.** Not one run on hardware. Everything above is code plus 194 JVM checks
-  over the pure logic. The Android layer, the JNI load, the NPU path and the vision encoder have
-  never executed.
-- **llama-bro has never loaded a model here.** The adapter compiles against the real API and the
-  native libraries are in the APK, but `loadModel` and `chat` have not run. If the native backend
-  fails on a device, that is the next bug.
+- **Final hardware profiling remains.** Local inference and the Android automation layer have run
+  on a physical Android 12 phone. Actual GPU/NPU acceleration and iQOO 16 performance remain
+  to be measured. Image input with the multimodal encoder still needs device verification.
 - **LiteRT-LM is a slot.** There is no off-the-shelf `.litertlm` build of Qwen 3.5 4B; converting one
   is its own project.
 - **The loopback adapter needs you** to run `llama-server` yourself.
 - **Notification triggers only arm a job.** When a notification arrives from a package a skill names,
   the app says that job is ready and waits; it never starts a tap sequence on its own. None of that
   path has run on a device either.
-- **25 skills ship as definitions**, 24 in the shipped library plus the seeded Keep demo. None has
-  run on a device. The harness executes all 24 against a fixture screen and the Keep skill against a
-  fake phone, which proves the steps, conditions and completion checks are coherent and proves
-  nothing about a real app. Cross-app chaining and a benchmark suite are not built.
-- **Teach has never run on a phone.** Tapping it needs the accessibility service, a loaded model and
-  a real app in front; none of that has happened. The pieces either side of it are covered by the
-  JVM checks, the wiring between them is not, and the staging path is Android code the harness
-  cannot reach.
-- **The second app is unverified.** Its selectors are text ("Battery", "Battery Saver"), resolved at
-  runtime, so they should survive a different Settings build - but that has not been tried.
+- **25 skills ship as definitions**, 24 in the shipped library plus the seeded Keep demo. The
+  fixture suite covers all 24, and selected Settings and Calculator flows have device evidence.
+  Broader app coverage and a multi-device benchmark suite remain open.
+- **Complex unfamiliar UI tasks** still need stronger planning and recovery. The live travel-site
+  experiment reached the homepage but did not complete the booking flow.
+- **Order Desk format coverage** is limited to approved message structures with five validated
+  inputs. The user reviews new formats and calendar or reply drafts before committing them.
 
 A note on this build: the first installable APKs declared their components as `.ChatActivity` and
 `.HunarApp` in the manifest, which Android resolves against the manifest package (`com.hunar.agent`)

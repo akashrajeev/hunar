@@ -13,6 +13,7 @@ import com.hunar.agent.core.HeuristicCompiler;
 import com.hunar.agent.core.Interpreter;
 import com.hunar.agent.core.Json;
 import com.hunar.agent.core.Metrics;
+import com.hunar.agent.core.OrderRoutine;
 import com.hunar.agent.core.PatchValidator;
 import com.hunar.agent.core.PruneResult;
 import com.hunar.agent.core.RunRecord;
@@ -92,6 +93,43 @@ public final class Agent {
     public static synchronized Agent get(Context c) {
         if (instance == null) instance = new Agent(c);
         return instance;
+    }
+
+    interface OrderDraftCallback {
+        void finished(OrderRoutine.Fields fields, long elapsedMs, String error);
+    }
+
+    /** Order learning uses the same serialized, phone-local engine as the other slow paths. */
+    void draftOrder(String message, OrderDraftCallback callback) {
+        io.execute(() -> {
+            long started = android.os.SystemClock.elapsedRealtime();
+            OrderRoutine.Fields fields = null;
+            String error = "";
+            if (!EngineManager.K_LLAMABRO.equals(engine.kind())) {
+                error = "Attach the local model in Model, or enter the fields yourself.";
+            } else {
+                try {
+                    engine.load();
+                    String reply = engine.engine().complete(OrderRoutine.prompt(message), 220);
+                    fields = OrderRoutine.Fields.fromJson(reply);
+                } catch (Exception exception) {
+                    error = "The local model could not read this order. Enter the fields to teach me.";
+                    Log.w(TAG, "Order extraction failed", exception);
+                } finally {
+                    try {
+                        engine.unload();
+                    } catch (RuntimeException exception) {
+                        fields = null;
+                        error = "The model did not finish cleanly. Enter the fields to teach me.";
+                        Log.w(TAG, "Order model unload failed", exception);
+                    }
+                }
+            }
+            OrderRoutine.Fields result = fields;
+            String reason = error;
+            long elapsedMs = android.os.SystemClock.elapsedRealtime() - started;
+            main.post(() -> callback.finished(result, elapsedMs, reason));
+        });
     }
 
     public void addObserver(Observer o) {

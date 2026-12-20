@@ -160,6 +160,19 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         engineNote.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 18), Ui.dp(this, 8));
         root.addView(engineNote);
 
+        LinearLayout orderDesk = Ui.row(this);
+        orderDesk.setBackground(Ui.bg(this, Tokens.ICE, 0, 14));
+        Ui.pad(orderDesk, this, 13, 12, 13, 12);
+        LinearLayout orderLabel = Ui.column(this);
+        orderLabel.addView(Ui.medium(this, "Order desk", 15, Tokens.NAVY));
+        orderLabel.addView(Ui.sans(this, "Learn customer orders and replay them locally", 11.5f, Tokens.GRAY));
+        orderDesk.addView(orderLabel, Ui.weightLp(0, -2, 1));
+        orderDesk.addView(Ui.medium(this, "→", 22, Tokens.ORANGE));
+        orderDesk.setOnClickListener(v -> startActivity(new Intent(ChatActivity.this, OrderDeskActivity.class)));
+        LinearLayout.LayoutParams orderLayout = Ui.lp(-1, -2);
+        orderLayout.setMargins(Ui.dp(this, 18), Ui.dp(this, 4), Ui.dp(this, 18), Ui.dp(this, 8));
+        root.addView(orderDesk, orderLayout);
+
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         thread = Ui.column(this);

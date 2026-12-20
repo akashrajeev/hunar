@@ -45,10 +45,12 @@ public final class SkillDetailActivity extends Activity {
         root.setBackgroundColor(Tokens.WHITE);
         SkillDoc skill = agent.repo.current(skillId);
 
+        root.addView(Ui.screenHeader(this,skill.title(),"Skill details",this::finish));
+
         LinearLayout header = Ui.column(this);
         header.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 12));
         LinearLayout top = Ui.row(this);
-        TextView name = Ui.mono(this, skillId, 15f, Tokens.NAVY);
+        TextView name = Ui.sans(this, skill.isShipped()?"Shipped skill":"Learned skill", 14f, Tokens.NAVY);
         top.addView(name, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         top.addView(Ui.mono(this, "v" + skill.version(), 12f, Tokens.SLATE));
         header.addView(top);
@@ -93,8 +95,7 @@ public final class SkillDetailActivity extends Activity {
             final int idx = i;
             LinearLayout holder = Ui.column(this);
             holder.setGravity(Gravity.CENTER);
-            TextView t = Ui.label(this, names[i]);
-            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            TextView t = Ui.medium(this, names[i], 13.5f, Tokens.NAVY);
             t.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 9));
             View ind = new View(this);
             ind.setBackgroundColor(idx == tab ? Tokens.ORANGE : Tokens.WHITE);

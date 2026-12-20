@@ -3,6 +3,8 @@ package com.hunar.agent.android;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.graphics.Rect;
+import android.graphics.Bitmap;
+import android.hardware.HardwareBuffer;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
@@ -49,6 +51,7 @@ public final class HunarAccessibilityService extends AccessibilityService {
         }
         overlay = new OverlayController(this);
         overlay.showPill();
+        Agent.get(this).notifyObservers();
         Log.i(TAG, "connected");
     }
 
@@ -73,6 +76,7 @@ public final class HunarAccessibilityService extends AccessibilityService {
     public boolean onUnbind(android.content.Intent intent) {
         instance = null;
         if (overlay != null) overlay.hideAll();
+        Agent.get(this).notifyObservers();
         return super.onUnbind(intent);
     }
 
@@ -177,6 +181,49 @@ public final class HunarAccessibilityService extends AccessibilityService {
         android.accessibilityservice.GestureDescription.Builder b = new android.accessibilityservice.GestureDescription.Builder();
         b.addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path, 0, 60));
         return dispatchGesture(b.build(), null, null);
+    }
+
+    /** Wait for a gesture to finish before issuing another one. Used for bounded travel scrolling. */
+    boolean gestureSwipe(int x,int fromY,int toY) {
+        android.graphics.Path path=new android.graphics.Path();path.moveTo(x,fromY);path.lineTo(x,toY);
+        android.accessibilityservice.GestureDescription gesture=new android.accessibilityservice.GestureDescription.Builder()
+                .addStroke(new android.accessibilityservice.GestureDescription.StrokeDescription(path,0,420)).build();
+        java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+        final boolean[] success={false};
+        if(!dispatchGesture(gesture,new GestureResultCallback(){
+            @Override public void onCompleted(android.accessibilityservice.GestureDescription ignored){success[0]=true;done.countDown();}
+            @Override public void onCancelled(android.accessibilityservice.GestureDescription ignored){done.countDown();}
+        },main))return false;
+        try { return done.await(1500,java.util.concurrent.TimeUnit.MILLISECONDS)&&success[0]; }
+        catch(InterruptedException e){Thread.currentThread().interrupt();return false;}
+    }
+
+    /** An in-memory screenshot, used only for a verified seat-map screen. No frame is stored. */
+    Bitmap captureScreen() {
+        java.util.concurrent.CountDownLatch done=new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<Bitmap> result=new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean expired=new java.util.concurrent.atomic.AtomicBoolean();
+        try {
+            takeScreenshot(android.view.Display.DEFAULT_DISPLAY,getMainExecutor(),new TakeScreenshotCallback(){
+                @Override public void onSuccess(ScreenshotResult shot){
+                    try(HardwareBuffer buffer=shot.getHardwareBuffer()){
+                        Bitmap wrapped=Bitmap.wrapHardwareBuffer(buffer,shot.getColorSpace());
+                        if(wrapped!=null){
+                            Bitmap copy=wrapped.copy(Bitmap.Config.ARGB_8888,false);wrapped.recycle();
+                            if(expired.get()) copy.recycle();else result.set(copy);
+                        }
+                    } catch(RuntimeException ignored){} finally {done.countDown();}
+                }
+                @Override public void onFailure(int code){Log.w(TAG,"Seat-map screenshot unavailable: "+code);done.countDown();}
+            });
+            if(done.await(2500,java.util.concurrent.TimeUnit.MILLISECONDS))return result.get();
+        } catch(InterruptedException e){Thread.currentThread().interrupt();}
+        catch(RuntimeException e){Log.w(TAG,"Screenshot unavailable");}
+        expired.set(true); Bitmap late=result.getAndSet(null);if(late!=null)late.recycle();return null;
+    }
+
+    void awaitScreenEvent(long ms) {
+        synchronized(lock){try{lock.wait(ms);}catch(InterruptedException e){Thread.currentThread().interrupt();}}
     }
 
     public boolean setText(PrunedNode n, String text) {

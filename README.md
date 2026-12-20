@@ -11,7 +11,25 @@ network; nothing is uploaded.
 
 Built for the iQOO Builders Cup, Productivity track. Zero root, Android 12+, public APIs only.
 
-## Flagship workflow — Order Desk
+## Live travel booking
+
+Hunar's travel workflow searches the installed redBus Android app for a one-way AC sleeper journey.
+Describe the route, date and maximum fare in plain language. The attached local Qwen model can
+convert the request into a reviewable plan. The bounded runner then reads the live accessibility
+tree, filters the actual departures, detects a green available sleeper berth from the on-device
+seat map, and selects boarding and dropping stops.
+
+Opening checkout requires an explicit opt-in and a matching saved passenger profile. Hunar verifies
+the selected berth and the checkout amount against the fare limit, declines optional extras, and
+ends at the payment options. If availability, passenger data, the app interface or the booking
+server prevents verification, it pauses with a readable execution trace. Screenshots for seat
+selection are processed in memory on the phone. The current travel runner supports today or
+tomorrow in redBus, and one passenger already saved in redBus.
+
+See [TRAVEL_DEVICE_REPORT.md](TRAVEL_DEVICE_REPORT.md) for the successful physical-device run and
+its measured execution time, fare and terminal state.
+
+## Order Desk
 
 For a small business that receives orders through messages, Hunar now turns a pasted or shared
 customer message into a reviewed order record, a delivery event draft in Android Calendar, and a
@@ -34,7 +52,8 @@ Android intents for cross-app handoff and works without Accessibility Service pe
 
 See [ORDER_DESK_DEVICE_REPORT.md](ORDER_DESK_DEVICE_REPORT.md) for the recorded flagship workflow
 and [OVERNIGHT_REPORT.md](OVERNIGHT_REPORT.md) for the earlier device verification. The JVM harness
-includes 275 checks, including Order Desk format learning, variable data replay and validation.
+includes 281 checks, including Order Desk format learning, variable data replay, trip plan validation
+and visual seat detection.
 
 ---
 
@@ -53,7 +72,7 @@ and that the correction a person gives once is the most valuable data in the sys
 ```
 app/src/main/java/com/hunar/agent/core/      pure logic, no Android imports, JVM-tested
 app/src/main/java/com/hunar/agent/android/   Android layer: service, overlay, screens, storage, engine
-jvmtest/Harness.java                         275 checks over the core, runs on a desktop JVM
+jvmtest/Harness.java                         281 checks over the core, runs on a desktop JVM
 tools/build.sh                               the build (Gradle)
 tools/verify-apk.sh                          fails if any component named in the manifest is absent from the dex
 tools/sdk-setup.sh                           SDK packages the build needs

@@ -121,6 +121,11 @@ public final class OverlayController {
 
     /** True while a system permission dialog is up: our overlay must not sit over it. */
     public void onForegroundPackage(String pkg) {
+        if(pill!=null) {
+            String active=svc.foregroundPackage();
+            boolean own=svc.getPackageName().equals(active)||svc.getPackageName().equals(pkg);
+            pill.setVisibility(own||Agent.get(svc).travelRunning?View.GONE:View.VISIBLE);
+        }
         boolean perm = pkg != null && (pkg.contains("permissioncontroller") || pkg.contains("packageinstaller"));
         if (perm != suspendedByDialog) {
             suspendedByDialog = perm;
@@ -136,15 +141,16 @@ public final class OverlayController {
             public void run() {
                 if (pill != null) return;
                 LinearLayout box = Ui.row(svc);
-                box.setBackground(Ui.bg(svc, Tokens.NAVY, 0, 22));
+                box.setBackground(Ui.bg(svc, Tokens.ICE, Tokens.HAIRLINE_DARK, 18));
                 box.setPadding(Ui.dp(svc, 14), Ui.dp(svc, 12), Ui.dp(svc, 16), Ui.dp(svc, 12));
                 box.setMinimumHeight(Ui.dp(svc, 48));
                 box.addView(Ui.dot(svc, Tokens.ORANGE));
-                pillText = Ui.mono(svc, "Hunar - idle", 11.5f, Tokens.WHITE);
+                pillText = Ui.medium(svc, "Hunar · ready", 11.5f, Tokens.NAVY);
                 box.addView(pillText);
                 box.setOnClickListener(new View.OnClickListener() {
                     public void onClick(View v) {
-                        Intent i = new Intent(svc, MainActivity.class);
+                        Agent a=Agent.get(svc);
+                        Intent i = new Intent(svc, a.travelResult!=null&&"done".equals(a.status)?TravelActivity.class:MainActivity.class);
                         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                         svc.startActivity(i);
                     }
@@ -156,6 +162,7 @@ public final class OverlayController {
                 try {
                     wm.addView(box, p);
                     pill = box;
+                    if(svc.getPackageName().equals(svc.foregroundPackage())||Agent.get(svc).travelRunning)box.setVisibility(View.GONE);
                 } catch (RuntimeException e) {
                     Log.w(TAG, "pill failed: " + e.getMessage());
                 }
@@ -177,9 +184,9 @@ public final class OverlayController {
             public void run() {
                 removeBanner();
                 LinearLayout box = Ui.row(svc);
-                box.setBackgroundColor(ok ? Tokens.NAVY : Tokens.ORANGE_DARK);
+                box.setBackgroundColor(ok ? Tokens.ICE : Tokens.SAND);
                 box.setPadding(Ui.dp(svc, 16), Ui.dp(svc, 10), Ui.dp(svc, 16), Ui.dp(svc, 10));
-                TextView t = Ui.mono(svc, text, 11f, Tokens.WHITE);
+                TextView t = Ui.medium(svc, text, 12f, ok ? Tokens.GREEN : Tokens.ORANGE);
                 box.addView(t);
                 WindowManager.LayoutParams p = lp(Gravity.TOP | Gravity.START,
                         BASE_FLAGS | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
@@ -257,7 +264,7 @@ public final class OverlayController {
                 hideCardInternal();
                 callbacks = cb;
                 LinearLayout root = Ui.column(svc);
-                root.setBackground(Ui.bg(svc, Tokens.WHITE, Tokens.HAIRLINE_DARK, 6));
+                root.setBackground(Ui.bg(svc, Tokens.SURFACE, Tokens.HAIRLINE_DARK, 16));
                 root.setPadding(Ui.dp(svc, 16), Ui.dp(svc, 14), Ui.dp(svc, 16), Ui.dp(svc, 14));
 
                 LinearLayout head = Ui.row(svc);
@@ -312,7 +319,7 @@ public final class OverlayController {
                 hideCardInternal();
                 callbacks = cb;
                 LinearLayout root = Ui.column(svc);
-                root.setBackground(Ui.bg(svc, Tokens.WHITE, Tokens.HAIRLINE_DARK, 6));
+                root.setBackground(Ui.bg(svc, Tokens.SURFACE, Tokens.HAIRLINE_DARK, 16));
                 root.setPadding(Ui.dp(svc, 16), Ui.dp(svc, 14), Ui.dp(svc, 16), Ui.dp(svc, 14));
 
                 LinearLayout head = Ui.row(svc);

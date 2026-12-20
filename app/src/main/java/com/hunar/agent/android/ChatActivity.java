@@ -59,12 +59,6 @@ public final class ChatActivity extends Activity implements Agent.Observer {
         agent = Agent.get(this);
         setContentView(scaffold());
         agent.addObserver(this);
-        if (agent.thread.isEmpty()) {
-            TraceEvent hello = new TraceEvent();
-            hello.kind = TraceEvent.SAY;
-            hello.detail = "Tell me a job and I will try it. If something gets in the way I will stop and ask, then remember the fix.";
-            agent.thread.add(hello);
-        }
         render();
     }
 
@@ -97,148 +91,122 @@ public final class ChatActivity extends Activity implements Agent.Observer {
     private View scaffold() {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Tokens.WHITE);
-
-        LinearLayout head = Ui.row(this);
-        head.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 10));
-        TextView title = Ui.sans(this, "Hunar", 17f, Tokens.NAVY);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        head.addView(title, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView teach = Ui.sans(this, "Teach", 12.5f, Tokens.ORANGE);
-        teach.setTypeface(Tokens.SANS_MEDIUM);
-        teach.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
-        teach.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                String text = input == null ? "" : input.getText().toString().trim();
-                if (text.isEmpty()) {
-                    micState.setText("Tell me the job first, then tap Teach.");
-                    return;
-                }
-                input.setText("");
-                agent.learn(text);
-            }
-        });
-        head.addView(teach);
-        TextView model = Ui.sans(this, "Model", 12.5f, Tokens.GRAY);
-        model.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
-        model.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                startActivity(new Intent(ChatActivity.this, ModelActivity.class));
-            }
-        });
-        head.addView(model);
-        TextView lib = Ui.sans(this, "Library", 12.5f, Tokens.GRAY);
-        lib.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 8));
-        lib.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                startActivity(new Intent(ChatActivity.this, MainActivity.class));
-            }
-        });
-        head.addView(lib);
-        TextView runs = Ui.sans(this, "Runs", 12.5f, Tokens.GRAY);
-        runs.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 0), Ui.dp(this, 8));
-        runs.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                Intent i = new Intent(ChatActivity.this, MainActivity.class);
-                i.putExtra("tab", 1);
-                startActivity(i);
-            }
-        });
-        head.addView(runs);
-        stopBtn = Ui.sans(this, "Stop", 12.5f, Tokens.RED);
-        stopBtn.setTypeface(Typeface.DEFAULT_BOLD);
-        stopBtn.setPadding(Ui.dp(this, 8), Ui.dp(this, 8), Ui.dp(this, 0), Ui.dp(this, 8));
-        stopBtn.setVisibility(View.GONE);
-        stopBtn.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                agent.cancel();
-                micState.setText("Stopping at the next safe point.");
-            }
-        });
-        head.addView(stopBtn);
-        root.addView(head);
+        LinearLayout header = Ui.row(this);
+        Ui.pad(header, this, 18, 12, 18, 12);
+        TextView mark = Ui.medium(this, "H", 22, Tokens.ACCENT_TEXT);
+        mark.setGravity(Gravity.CENTER);
+        mark.setBackground(Ui.bg(this, Tokens.ACCENT_FILL, 0, 13));
+        header.addView(mark, Ui.lp(Ui.dp(this, 43), Ui.dp(this, 43)));
+        LinearLayout identity = Ui.column(this);
+        Ui.pad(identity, this, 11, 0, 0, 0);
+        identity.addView(Ui.medium(this, "Hunar", 23, Tokens.NAVY));
         engineNote = Ui.sans(this, "", 11.5f, Tokens.GRAY);
-        engineNote.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 18), Ui.dp(this, 8));
-        root.addView(engineNote);
-
-        LinearLayout orderDesk = Ui.row(this);
-        orderDesk.setBackground(Ui.bg(this, Tokens.ICE, 0, 14));
-        Ui.pad(orderDesk, this, 13, 12, 13, 12);
-        LinearLayout orderLabel = Ui.column(this);
-        orderLabel.addView(Ui.medium(this, "Order desk", 15, Tokens.NAVY));
-        orderLabel.addView(Ui.sans(this, "Learn customer orders and replay them locally", 11.5f, Tokens.GRAY));
-        orderDesk.addView(orderLabel, Ui.weightLp(0, -2, 1));
-        orderDesk.addView(Ui.medium(this, "→", 22, Tokens.ORANGE));
-        orderDesk.setOnClickListener(v -> startActivity(new Intent(ChatActivity.this, OrderDeskActivity.class)));
-        LinearLayout.LayoutParams orderLayout = Ui.lp(-1, -2);
-        orderLayout.setMargins(Ui.dp(this, 18), Ui.dp(this, 4), Ui.dp(this, 18), Ui.dp(this, 8));
-        root.addView(orderDesk, orderLayout);
+        identity.addView(engineNote);
+        header.addView(identity, Ui.weightLp(0, -2, 1));
+        stopBtn = Ui.medium(this, "Stop", 13, Tokens.RED);
+        Ui.pad(stopBtn, this, 12, 8, 12, 8);
+        stopBtn.setBackground(Ui.bg(this, Tokens.DANGER_TINT, 0, 10));
+        stopBtn.setOnClickListener(v -> { agent.cancel(); micState.setText("Stopping at the next safe point."); });
+        stopBtn.setVisibility(View.GONE);
+        header.addView(stopBtn);
+        root.addView(header);
+        root.addView(Ui.hairline(this));
 
         scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         thread = Ui.column(this);
-        thread.setPadding(Ui.dp(this, 18), Ui.dp(this, 2), Ui.dp(this, 18), Ui.dp(this, 12));
+        Ui.pad(thread, this, 20, 14, 20, 20);
         scroll.addView(thread);
-        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(scroll, Ui.weightLp(-1, 0, 1));
 
-        LinearLayout bar = Ui.row(this);
-        bar.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 8));
-        TextView plus = roundButton("+", false, 44);
-        plus.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                Intent i = new Intent(Intent.ACTION_GET_CONTENT);
-                i.setType("image/*");
-                i.addCategory(Intent.CATEGORY_OPENABLE);
-                startActivityForResult(Intent.createChooser(i, "Attach"), PICK_IMAGE);
-            }
-        });
-        bar.addView(plus, Ui.lp(Ui.dp(this, 44), Ui.dp(this, 44)));
+        LinearLayout composer = Ui.card(this);
+        Ui.pad(composer, this, 12, 6, 12, 10);
         input = new EditText(this);
-        input.setHint("Message Hunar");
-        input.setTextSize(14.5f);
-        input.setSingleLine(true);
+        input.setHint("Describe a task…");
+        input.setTextSize(16);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        input.setMinLines(1);
+        input.setMaxLines(3);
         input.setTextColor(Tokens.SLATE);
         input.setHintTextColor(Tokens.GRAY);
-        input.setBackground(Ui.bg(this, Tokens.WHITE, Tokens.HAIRLINE, 26));
-        input.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 14), 0);
-        LinearLayout.LayoutParams ilp = Ui.weightLp(0, Ui.dp(this, 52), 1f);
-        ilp.setMargins(Ui.dp(this, 10), 0, Ui.dp(this, 10), 0);
-        bar.addView(input, ilp);
-        final TextView mic = roundButton("mic", false, 44);
-        mic.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                listen();
-            }
-        });
-        bar.addView(mic, Ui.lp(Ui.dp(this, 44), Ui.dp(this, 44)));
-        TextView send = roundButton("\u2191", true, 44);
-        send.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                String text = input.getText().toString().trim();
-                input.setText("");
-                agent.submit(text);
-            }
-        });
-        LinearLayout.LayoutParams slp = Ui.lp(Ui.dp(this, 44), Ui.dp(this, 44));
-        slp.setMargins(Ui.dp(this, 8), 0, 0, 0);
-        bar.addView(send, slp);
-        root.addView(bar);
-
-        micState = Ui.sans(this, "", 11f, Tokens.GRAY);
-        micState.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 18), Ui.dp(this, 6));
-        root.addView(micState);
+        input.setBackground(null);
+        Ui.pad(input, this, 4, 8, 4, 8);
+        composer.addView(input, Ui.lp(-1, -2));
+        LinearLayout tools = Ui.row(this);
+        View attach = Ui.icon(this,"attach",Tokens.NAVY,44,() -> {
+            Intent i = new Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
+            startActivityForResult(Intent.createChooser(i,"Attach"),PICK_IMAGE);
+        },"Attach image");
+        tools.addView(attach, Ui.lp(Ui.dp(this,40),Ui.dp(this,40)));
+        View mic = Ui.icon(this,"mic",Tokens.NAVY,44,this::listen,"Voice input");
+        LinearLayout.LayoutParams micLp=Ui.lp(Ui.dp(this,40),Ui.dp(this,40));micLp.setMargins(Ui.dp(this,6),0,0,0);tools.addView(mic,micLp);
+        TextView teach = Ui.medium(this,"Teach",13,Tokens.ORANGE);
+        teach.setGravity(Gravity.CENTER);Ui.pad(teach,this,12,8,12,8);
+        teach.setOnClickListener(v -> teachTask());
+        tools.addView(teach, Ui.lp(Ui.dp(this,72),Ui.dp(this,40)));
+        tools.addView(new View(this),Ui.weightLp(0,1,1));
+        View send=Ui.icon(this,"send",Tokens.ACCENT_TEXT,44,() -> {
+            String text=input.getText().toString().trim(); input.setText("");
+            if (!text.isEmpty()) agent.submit(text);
+        },"Send task");
+        send.setBackground(Ui.bg(this,Tokens.ACCENT_FILL,0,12));
+        tools.addView(send,Ui.lp(Ui.dp(this,44),Ui.dp(this,44)));
+        composer.addView(tools);
+        LinearLayout.LayoutParams cp=Ui.lp(-1,-2);cp.setMargins(Ui.dp(this,16),Ui.dp(this,3),Ui.dp(this,16),Ui.dp(this,8));root.addView(composer,cp);
+        micState=Ui.sans(this,"",11,Tokens.GRAY);Ui.pad(micState,this,20,0,20,2);root.addView(micState);
+        root.addView(Ui.hairline(this));
+        LinearLayout nav=Ui.row(this);Ui.pad(nav,this,8,5,8,5);
+        nav.addView(Ui.navItem(this,"chat","Assistant",true,() -> scroll.smoothScrollTo(0,0)),Ui.weightLp(0,Ui.dp(this,54),1));
+        nav.addView(Ui.navItem(this,"library","Skills",false,() -> startActivity(new Intent(this,MainActivity.class))),Ui.weightLp(0,Ui.dp(this,54),1));
+        nav.addView(Ui.navItem(this,"runs","Activity",false,() -> startActivity(new Intent(this,MainActivity.class).putExtra("tab",1))),Ui.weightLp(0,Ui.dp(this,54),1));
+        nav.addView(Ui.navItem(this,"model","Model",false,() -> startActivity(new Intent(this,ModelActivity.class))),Ui.weightLp(0,Ui.dp(this,54),1));
+        root.addView(nav);
         return root;
     }
 
-    private TextView roundButton(String label, boolean filled, int size) {
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setTextSize(14f);
-        t.setGravity(Gravity.CENTER);
-        t.setTextColor(filled ? Tokens.WHITE : Tokens.NAVY);
-        t.setBackground(Ui.bg(this, filled ? Tokens.NAVY : Tokens.ICE, 0, size / 2f));
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setClickable(true);
-        return t;
+    private void teachTask() {
+        String text=input.getText().toString().trim();
+        if (text.isEmpty()) { input.requestFocus(); micState.setText("Describe the routine you want Hunar to learn."); return; }
+        input.setText(""); agent.learn(text);
+    }
+
+    private View workspace() {
+        LinearLayout panel=Ui.column(this);
+        Ui.pad(panel,this,0,12,0,18);
+        panel.addView(Ui.medium(this,"What should we do?",27,Tokens.NAVY));
+        panel.addView(Ui.vspace(this,6));
+        panel.addView(Ui.sans(this,"Run a workflow or teach a new task on your phone.",15,Tokens.GRAY));
+        panel.addView(Ui.vspace(this,18));
+        panel.addView(Ui.label(this,"Workflows"));
+        panel.addView(Ui.vspace(this,9));
+        panel.addView(workflow("route","Travel booking","Find a bus, select a seat and review checkout",() -> startActivity(new Intent().setClassName(this,"com.hunar.agent.android.TravelActivity"))));
+        panel.addView(Ui.vspace(this,8));
+        panel.addView(workflow("order","Order desk","Turn customer messages into reusable routines",() -> startActivity(new Intent(this,OrderDeskActivity.class))));
+        panel.addView(Ui.vspace(this,8));
+        panel.addView(workflow("teach","Teach a routine","Describe a task and let Hunar learn the steps",this::teachTask));
+        panel.addView(Ui.vspace(this,16));
+        LinearLayout state=Ui.row(this);Ui.pad(state,this,4,6,4,6);
+        state.addView(Ui.dot(this,HunarAccessibilityService.connected()?Tokens.GREEN:Tokens.ORANGE));
+        state.addView(Ui.sans(this,HunarAccessibilityService.connected()?"Phone control connected":"Phone control · setup needed",12,Tokens.GRAY),Ui.weightLp(0,-2,1));
+        state.setOnClickListener(v -> startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        panel.addView(state);
+        return panel;
+    }
+
+    private View workflow(String glyph,String title,String description,Runnable action) {
+        LinearLayout row=Ui.row(this);Ui.pad(row,this,12,12,12,12);
+        row.setBackground(Ui.bg(this,Tokens.SURFACE,Tokens.HAIRLINE,15));
+        View icon=Ui.icon(this,glyph,Tokens.ORANGE,44,null,title);
+        icon.setBackground(Ui.bg(this,Tokens.SAND,0,12));
+        row.addView(icon,Ui.lp(Ui.dp(this,49),Ui.dp(this,49)));
+        LinearLayout text=Ui.column(this);Ui.pad(text,this,12,0,10,0);
+        text.addView(Ui.medium(this,title,16,Tokens.NAVY));
+        text.addView(Ui.vspace(this,3));
+        text.addView(Ui.sans(this,description,12.5f,Tokens.GRAY));
+        row.addView(text,Ui.weightLp(0,-2,1));
+        row.addView(Ui.icon(this,"arrow",Tokens.GRAY,26,null,"Open"),Ui.lp(Ui.dp(this,26),Ui.dp(this,26)));
+        row.setOnClickListener(v -> action.run());row.setFocusable(true);
+        return row;
     }
 
     @Override
@@ -307,7 +275,7 @@ public final class ChatActivity extends Activity implements Agent.Observer {
     // ---------------- rendering ----------------
 
     private void render() {
-        boolean active = "running".equals(agent.status) || "compiling".equals(agent.status)
+        boolean active = "running".equals(agent.status) || "travel".equals(agent.status) || "compiling".equals(agent.status)
                 || "learning".equals(agent.status) || "harness".equals(agent.status);
         if (active) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -317,10 +285,11 @@ public final class ChatActivity extends Activity implements Agent.Observer {
             String state = EngineStatus.NOT_ATTACHED;
             if (agent.engine.isLoaded()) state = EngineStatus.LOADED;
             else if (ms.hasModel()) state = ms.verified() ? EngineStatus.VERIFIED : EngineStatus.ATTACHED;
-            engineNote.setText(EngineStatus.line(state, ""));
+            engineNote.setText(agent.engine.isLoaded() ? "Local model active" : ms.hasModel() ? "Local model attached" : "Model setup needed");
         }
         thread.removeAllViews();
         fixField = null;
+        if (agent.thread.isEmpty() && !active) { thread.addView(workspace()); return; }
         String currentRun = null;
         List<TraceEvent> buf = new ArrayList<TraceEvent>();
         for (TraceEvent e : agent.thread) {

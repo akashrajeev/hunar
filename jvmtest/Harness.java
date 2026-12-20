@@ -51,12 +51,33 @@ public final class Harness {
         testHarnessLoop();
         testBackUntil();
         testOrderRoutine();
+        testTravelVision();
         System.out.println(log);
         System.out.println("PASS " + pass + "  FAIL " + fail);
         if (fail > 0) System.exit(1);
     }
 
     // ---------- helpers ----------
+    static void testTravelVision(){
+        TravelPlan plan=TravelPlan.fromJson("{\"from\":\"Bengaluru\",\"to\":\"Chennai\",\"day\":\"tomorrow\",\"budget\":1500}");
+        check("travel: local plan validates route and budget",plan!=null&&plan.problem().isEmpty(),"invalid plan");
+        check("travel: invalid budget is rejected",!new TravelPlan("Bengaluru","Chennai","tomorrow",-1).problem().isEmpty(),"budget was accepted");
+        int w=600,h=800;int[] pixels=new int[w*h];java.util.Arrays.fill(pixels,0xffffffff);
+        drawSeat(pixels,w,60,80,110,200,0xff008d2d);
+        drawSeat(pixels,w,150,80,200,200,0xffe63f99);
+        drawSeat(pixels,w,60,270,110,390,0xffdddddd);
+        drawSeat(pixels,w,160,280,210,330,0xff008d2d);
+        List<SeatMapVision.Seat> seats=SeatMapVision.availableSleeperSeats(pixels,w,h,10,10,310,700);
+        eq("travel: only the green sleeper outline is selected",1,seats.size());
+        if(!seats.isEmpty())check("travel: seat point is inside the detected rectangle",seats.get(0).cx()>60&&seats.get(0).cx()<110&&seats.get(0).cy()>80&&seats.get(0).cy()<200,"bad visual point");
+        for(int y=80;y<=200;y++)for(int x=60;x<=110;x++)pixels[y*w+x]=0xff49a66d;
+        eq("travel: filled sleeper is verified as already selected",1,SeatMapVision.selectedSleeperSeats(pixels,w,h,10,10,310,700).size());
+        eq("travel: selected sleeper is not chosen again",0,SeatMapVision.availableSleeperSeats(pixels,w,h,10,10,310,700).size());
+    }
+
+    private static void drawSeat(int[] pixels,int width,int left,int top,int right,int bottom,int color){
+        for(int y=top;y<=bottom;y++)for(int x=left;x<=right;x++)if(x<left+3||x>right-3||y<top+3||y>bottom-3)pixels[y*width+x]=color;
+    }
     static void testOrderRoutine() {
         String first = "Order from Meera: 12 blue T-shirts. Total INR 4800. Delivery 24 Dec 2026.";
         OrderRoutine.Fields example = new OrderRoutine.Fields(Y.map("customer", "Meera", "quantity", "12",

@@ -83,13 +83,7 @@ public final class OrderDeskActivity extends Activity {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Tokens.WHITE);
         root.setFocusableInTouchMode(true);
-        LinearLayout header = Ui.row(this);
-        Ui.pad(header, this, 18, 7, 18, 7);
-        TextView back = Ui.medium(this, "‹  Hunar", 15, Tokens.NAVY);
-        back.setOnClickListener(v -> finish());
-        Ui.pad(back, this, 0, 10, 12, 10);
-        header.addView(back, Ui.weightLp(0, -2, 1));
-        header.addView(Ui.chip(this, "PHONE-LOCAL", Tokens.GREEN, Tokens.ICE, 0));
+        LinearLayout header = Ui.screenHeader(this,"Order desk","Local business workflows",this::finish);
         root.addView(header);
         root.addView(Ui.hairline(this));
 
@@ -134,9 +128,9 @@ public final class OrderDeskActivity extends Activity {
     }
 
     private TextView button(String text, boolean primary, Runnable action) {
-        TextView view = Ui.medium(this, text, 14, primary ? (Tokens.dark ? 0xFF0E1A24 : 0xFFFFFFFF) : Tokens.NAVY);
+        TextView view = Ui.medium(this, text, 14, primary ? Tokens.ACCENT_TEXT : Tokens.NAVY);
         view.setGravity(Gravity.CENTER);
-        view.setBackground(Ui.bg(this, primary ? Tokens.NAVY : Tokens.WHITE, primary ? 0 : Tokens.HAIRLINE_DARK, 14));
+        view.setBackground(Ui.bg(this, primary ? Tokens.ACCENT_FILL : Tokens.SURFACE, primary ? 0 : Tokens.HAIRLINE_DARK, 12));
         view.setMinHeight(Ui.dp(this, 48));
         Ui.pad(view, this, 12, 10, 12, 10);
         view.setOnClickListener(v -> action.run());

@@ -71,16 +71,7 @@ public final class MainActivity extends Activity implements Agent.Observer {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Tokens.WHITE);
 
-        LinearLayout header = Ui.column(this);
-        header.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 10));
-        LinearLayout titleRow = Ui.row(this);
-        TextView title = Ui.medium(this, "HUNAR", 19f, Tokens.NAVY);
-        title.setLetterSpacing(0.18f);
-        titleRow.addView(title, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        titleRow.addView(Ui.mono(this, "v0.1.0 debug", 10.5f, Tokens.GRAY));
-        header.addView(titleRow);
-        header.addView(Ui.vspace(this, 3));
-        header.addView(Ui.mono(this, "on-device - zero root - android 12+", 10.5f, Tokens.GRAY));
+        LinearLayout header = Ui.screenHeader(this, "Workspace", "On-device automation", this::finish);
         root.addView(header);
         root.addView(Ui.hairline(this));
 
@@ -99,7 +90,7 @@ public final class MainActivity extends Activity implements Agent.Observer {
 
     private View statusStrip() {
         LinearLayout strip = Ui.row(this);
-        strip.setBackgroundColor(Tokens.SAND);
+        strip.setBackgroundColor(Tokens.SURFACE);
         strip.setPadding(0, 0, 0, 0);
         strip.addView(cell("Accessibility", HunarAccessibilityService.connected() ? "on" : "off",
                 HunarAccessibilityService.connected() ? Tokens.GREEN : Tokens.RED));
@@ -140,8 +131,7 @@ public final class MainActivity extends Activity implements Agent.Observer {
             final int idx = i;
             LinearLayout holder = Ui.column(this);
             holder.setGravity(Gravity.CENTER);
-            TextView t = Ui.label(this, names[i]);
-            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+            TextView t = Ui.medium(this, names[i], 13.5f, Tokens.GRAY);
             t.setPadding(Ui.dp(this, 0), Ui.dp(this, 14), 0, Ui.dp(this, 10));
             View indicator = new View(this);
             indicator.setBackgroundColor(idx == tab ? Tokens.ORANGE : Tokens.WHITE);
@@ -183,26 +173,10 @@ public final class MainActivity extends Activity implements Agent.Observer {
         }
         content.addView(statPair(shipped, learned));
         content.addView(originNote());
-
-        Map<String, List<String>> byApp = new LinkedHashMap<String, List<String>>();
-        for (String id : ids) {
-            String app = agent.repo.current(id).appLabel();
-            List<String> group = byApp.get(app);
-            if (group == null) {
-                group = new ArrayList<String>();
-                byApp.put(app, group);
-            }
-            group.add(id);
-        }
-        for (Map.Entry<String, List<String>> g : byApp.entrySet()) {
-            content.addView(appGroupHeader(g.getKey(), g.getValue().size()));
-            for (String id : g.getValue()) {
-                content.addView(skillRow(id));
-                content.addView(Ui.hairline(this));
-            }
-        }
-        content.addView(sectionHeader("Run", "one job, all steps"));
+        content.addView(sectionHeader("Selected routine", "Ready to run"));
         SkillDoc skill = agent.repo.current(agent.activeSkillId);
+        TextView selected = Ui.medium(this, skill.title(), 18, Tokens.NAVY);
+        Ui.pad(selected,this,16,4,16,6);content.addView(selected);
         slotFields.clear();
         for (Map.Entry<String, Object> e : skill.slots().entrySet()) {
             String name = e.getKey();
@@ -238,6 +212,25 @@ public final class MainActivity extends Activity implements Agent.Observer {
         content.addView(Ui.vspace(this, 14));
         content.addView(statusBlock());
         content.addView(Ui.vspace(this, 20));
+
+        content.addView(sectionHeader("Workflows", "Native tools"));
+        TextView travel=Ui.action(this,"Travel booking",false);
+        travel.setOnClickListener(v -> startActivity(new Intent().setClassName(this,"com.hunar.agent.android.TravelActivity")));
+        TextView orders=Ui.action(this,"Order desk",false);
+        orders.setOnClickListener(v -> startActivity(new Intent(this,OrderDeskActivity.class)));
+        LinearLayout featured=Ui.column(this);Ui.pad(featured,this,16,0,16,10);featured.addView(travel);featured.addView(Ui.vspace(this,7));featured.addView(orders);content.addView(featured);
+        content.addView(sectionHeader("All skills", ids.size()+" available"));
+        Map<String, List<String>> byApp = new LinkedHashMap<String, List<String>>();
+        for (String id : ids) {
+            String app = agent.repo.current(id).appLabel();
+            List<String> group = byApp.get(app);
+            if (group == null) { group = new ArrayList<String>(); byApp.put(app, group); }
+            group.add(id);
+        }
+        for (Map.Entry<String, List<String>> group : byApp.entrySet()) {
+            content.addView(appGroupHeader(group.getKey(), group.getValue().size()));
+            for (String id : group.getValue()) { content.addView(skillRow(id)); content.addView(Ui.hairline(this)); }
+        }
     }
 
     private Map<String, String> readSlots() {
@@ -252,17 +245,18 @@ public final class MainActivity extends Activity implements Agent.Observer {
         SkillDoc skill = agent.repo.current(id);
         LinearLayout row = Ui.column(this);
         row.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
+        if (id.equals(agent.activeSkillId)) row.setBackgroundColor(Tokens.SURFACE);
         LinearLayout top = Ui.row(this);
-        top.addView(Ui.sans(this, skill.title(), 14f, Tokens.NAVY), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(Ui.medium(this, skill.title(), 15f, Tokens.NAVY), Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         top.addView(Ui.mono(this, "v" + skill.version(), 11.5f, Tokens.SLATE));
         row.addView(top);
         LinearLayout mid = Ui.row(this);
-        mid.addView(Ui.mono(this, skill.appLabel() + "  " + skill.targetPkg(), 11f, Tokens.GRAY),
+        mid.addView(Ui.sans(this, skill.appLabel(), 12f, Tokens.GRAY),
                 Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         mid.addView(Ui.chip(this, skill.isShipped() ? "shipped" : "learned",
                 skill.isShipped() ? Tokens.SLATE : Tokens.ORANGE_DARK,
                 skill.isShipped() ? Tokens.SAND : Tokens.SAND, 0));
-        mid.addView(Ui.vspace(this, 6));
+        mid.addView(new View(this), Ui.lp(Ui.dp(this, 6), 1));
         mid.addView(Ui.chip(this, skill.guardCount() + (skill.guardCount() == 1 ? " guard" : " guards"),
                 Tokens.ORANGE_DARK, Tokens.SAND, 0));
         row.addView(Ui.vspace(this, 4));
@@ -317,10 +311,7 @@ public final class MainActivity extends Activity implements Agent.Observer {
         box.setPadding(Ui.dp(this, 16), Ui.dp(this, 2), Ui.dp(this, 16), Ui.dp(this, 10));
         // The counts are in the header above; this line says what the difference means instead of
         // repeating them.
-        box.addView(Ui.sans(this, "Shipped skills are written by hand. A learned one is compiled from a correction.",
-                12f, Tokens.SLATE));
-        box.addView(Ui.sans(this, "Both run through the same interpreter. A learned skill carries the failure that produced it.",
-                12f, Tokens.GRAY));
+        box.addView(Ui.sans(this, "Approved skills run locally. Learned skills remember your corrections.",12f, Tokens.GRAY));
         return box;
     }
 
@@ -383,7 +374,7 @@ public final class MainActivity extends Activity implements Agent.Observer {
     // ---------- runs ----------
     private void buildRuns() {
         Metrics m = agent.metrics();
-        content.addView(sectionHeader("Three numbers", "from the run log"));
+        content.addView(sectionHeader("Performance", "Device runs"));
         content.addView(metricGrid(m));
         content.addView(Ui.hairline(this));
         content.addView(sectionHeader("Run log", "newest first"));
@@ -448,7 +439,7 @@ public final class MainActivity extends Activity implements Agent.Observer {
         content.addView(Ui.hairline(this));
         content.addView(adapterRow("LiteRT-LM", EngineManager.K_LITERT, "the blueprint's runtime - slot, not wired"));
         content.addView(Ui.hairline(this));
-        content.addView(adapterRow("llama-bro", EngineManager.K_LLAMABRO, "the intended runtime; needs the Gradle build"));
+        content.addView(adapterRow("llama-bro", EngineManager.K_LLAMABRO, "Native Android GGUF runtime"));
         content.addView(Ui.hairline(this));
         content.addView(adapterRow("Stub", EngineManager.K_STUB, "no model; planner always stops"));
         content.addView(Ui.hairline(this));

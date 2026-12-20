@@ -70,7 +70,7 @@ public final class UiTreePruner {
         boolean labelled = !trim(n.text).isEmpty() || !trim(n.hint).isEmpty() || !trim(n.desc).isEmpty();
         boolean actionable = n.clickable || n.editable || n.scrollable;
         boolean hasId = n.viewId != null && !n.viewId.isEmpty();
-        return labelled || (actionable && hasId) || (actionable && n.checkable);
+        return labelled || n.editable || (actionable && hasId) || (actionable && n.checkable);
     }
 
     static String role(Node n) {

@@ -64,6 +64,9 @@
             android:exported="false"
             android:label="@string/app_name" />
 
+        <activity android:name="com.hunar.agent.android.TravelActivity"
+            android:exported="false" android:label="Hunar Travel" android:windowSoftInputMode="adjustResize" />
+
         <activity
             android:name="com.hunar.agent.android.SkillDetailActivity"
             android:exported="false"

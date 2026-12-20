@@ -21,6 +21,9 @@ public final class Tokens {
     public static int RED = Color.parseColor("#B23A2E");
     public static int MONO_GUTTER = Color.parseColor("#F4F8FB");
     public static int DANGER_TINT = Color.parseColor("#FBEDE9");
+    public static int SURFACE = Color.parseColor("#F6F8FA");
+    public static int ACCENT_FILL = Color.parseColor("#B44E14");
+    public static int ACCENT_TEXT = Color.WHITE;
 
     public static final Typeface SANS = Typeface.create("sans-serif", Typeface.NORMAL);
     public static final Typeface SANS_MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -38,17 +41,20 @@ public final class Tokens {
             NAVY_SOFT = Color.parseColor("#CFE0EF");
             ORANGE = Color.parseColor("#F5823C");      // brightened brand accent
             ORANGE_DARK = Color.parseColor("#F5823C");
-            ICE = Color.parseColor("#14212C");         // cool fill
-            SAND = Color.parseColor("#22303B");        // cool fill for user turns
+            ICE = Color.parseColor("#142430");         // cool fill
+            SAND = Color.parseColor("#27251F");        // warm accent surface
             SLATE = Color.parseColor("#E8EEF4");       // near-white body
             GRAY = Color.parseColor("#93A4B4");        // muted captions
-            WHITE = Color.parseColor("#0E1A24");       // canvas
-            HAIRLINE = Color.parseColor("#24384A");
+            WHITE = Color.parseColor("#0C1721");       // canvas
+            HAIRLINE = Color.parseColor("#283B4A");
             HAIRLINE_DARK = Color.parseColor("#2C4457");
             GREEN = Color.parseColor("#4FBF92");
             RED = Color.parseColor("#E87364");
             MONO_GUTTER = Color.parseColor("#101F2B");
             DANGER_TINT = Color.parseColor("#33211F");
+            SURFACE = Color.parseColor("#101E29");
+            ACCENT_FILL = Color.parseColor("#F5823C");
+            ACCENT_TEXT = Color.parseColor("#15202B");
         } else {
             NAVY = Color.parseColor("#0B2C4A");
             NAVY_SOFT = Color.parseColor("#1B3F60");
@@ -65,6 +71,9 @@ public final class Tokens {
             RED = Color.parseColor("#B23A2E");
             MONO_GUTTER = Color.parseColor("#F4F8FB");
             DANGER_TINT = Color.parseColor("#FBEDE9");
+            SURFACE = Color.parseColor("#F4F7FA");
+            ACCENT_FILL = Color.parseColor("#B44E14");
+            ACCENT_TEXT = Color.WHITE;
         }
     }
 

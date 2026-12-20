@@ -2,6 +2,10 @@ package com.hunar.agent.android;
 
 import android.content.Context;
 import android.graphics.Typeface;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -27,7 +31,7 @@ public final class Ui {
         TextView t = new TextView(c);
         t.setText(text.toUpperCase());
         t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
-        t.setLetterSpacing(0.14f);
+        t.setLetterSpacing(0.08f);
         t.setTextColor(Tokens.GRAY);
         t.setTypeface(Tokens.SANS_MEDIUM);
         t.setIncludeFontPadding(false);
@@ -51,7 +55,7 @@ public final class Ui {
         t.setTextColor(color);
         t.setTypeface(Tokens.SANS);
         t.setIncludeFontPadding(false);
-        t.setLineSpacing(dp(c, 3), 1f);
+        t.setLineSpacing(dp(c, 1.5f), 1f);
         return t;
     }
 
@@ -103,7 +107,7 @@ public final class Ui {
     /** Square-ish chip: 4dp radius, 1dp hairline. Used for tags, never for actions. */
     public static TextView chip(Context c, String text, int textColor, int fill, int stroke) {
         TextView t = mono(c, text, 10.5f, textColor);
-        t.setBackground(bg(c, fill, stroke, 3));
+        t.setBackground(bg(c, fill, stroke, 7));
         t.setPadding(dp(c, 7), dp(c, 3), dp(c, 7), dp(c, 3));
         return t;
     }
@@ -123,19 +127,19 @@ public final class Ui {
     /** Tremor-facing action: 56dp tall, full width, clear edge. */
     public static TextView action(Context c, String text, boolean primary) {
         TextView t = new TextView(c);
-        t.setText(text.toUpperCase());
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        t.setLetterSpacing(0.10f);
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+        t.setLetterSpacing(0.01f);
         t.setTypeface(Tokens.SANS_MEDIUM);
         t.setGravity(Gravity.CENTER);
         t.setMinHeight(dp(c, 56));
         t.setPadding(dp(c, 16), dp(c, 16), dp(c, 16), dp(c, 16));
         if (primary) {
-            t.setTextColor(Tokens.WHITE);
-            t.setBackground(bg(c, Tokens.NAVY, 0, 6));
+            t.setTextColor(Tokens.ACCENT_TEXT);
+            t.setBackground(bg(c, Tokens.ACCENT_FILL, 0, 12));
         } else {
             t.setTextColor(Tokens.NAVY);
-            t.setBackground(bg(c, Tokens.WHITE, Tokens.HAIRLINE_DARK, 6));
+            t.setBackground(bg(c, Tokens.SURFACE, Tokens.HAIRLINE_DARK, 12));
         }
         t.setClickable(true);
         t.setFocusable(true);
@@ -184,5 +188,81 @@ public final class Ui {
         TypedValue out = new TypedValue();
         v.setBackground(null);
         v.setFocusable(true);
+    }
+
+    public static LinearLayout card(Context c) {
+        LinearLayout card = column(c);
+        card.setBackground(bg(c, Tokens.SURFACE, Tokens.HAIRLINE, 16));
+        pad(card, c, 15, 14, 15, 14);
+        return card;
+    }
+
+    public static LinearLayout screenHeader(Context c, String title, String subtitle, Runnable back) {
+        LinearLayout row = row(c);
+        pad(row, c, 16, 9, 16, 9);
+        if (back != null) {
+            View arrow = icon(c, "back", Tokens.NAVY, 44, back, "Back");
+            row.addView(arrow, lp(dp(c, 44), dp(c, 44)));
+            View space = new View(c); row.addView(space, lp(dp(c, 8), 1));
+        }
+        LinearLayout titles = column(c);
+        titles.addView(medium(c, title, 23, Tokens.NAVY));
+        if (subtitle != null && !subtitle.isEmpty()) titles.addView(sans(c, subtitle, 12, Tokens.GRAY));
+        row.addView(titles, weightLp(0, -2, 1));
+        return row;
+    }
+
+    /** A small family of stroke icons drawn natively at density-independent sizes. */
+    public static View icon(Context c, String name, int tint, int size, Runnable action, String description) {
+        View v = new View(c) {
+            final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            @Override protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                float scale = Math.min(getWidth(), getHeight()) / (size <= 28 ? 28f : 44f);
+                canvas.save();
+                canvas.translate((getWidth()-24*scale)/2f, (getHeight()-24*scale)/2f);
+                canvas.scale(scale, scale);
+                p.setColor(tint); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(1.65f);
+                p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
+                switch (name) {
+                    case "back": canvas.drawLine(16, 5, 9, 12, p); canvas.drawLine(9, 12, 16, 19, p); break;
+                    case "arrow": canvas.drawLine(5,12,19,12,p); canvas.drawLine(14,7,19,12,p); canvas.drawLine(19,12,14,17,p); break;
+                    case "send": canvas.drawLine(12,19,12,5,p); canvas.drawLine(6,11,12,5,p); canvas.drawLine(12,5,18,11,p); break;
+                    case "chat": canvas.drawRoundRect(new RectF(3,4,21,17),4,4,p); canvas.drawLine(8,17,6,21,p); canvas.drawLine(6,21,13,17,p); break;
+                    case "library": canvas.drawRoundRect(new RectF(4,4,10,20),1,1,p); canvas.drawRoundRect(new RectF(13,4,20,20),1,1,p); canvas.drawLine(7,8,7,16,p); break;
+                    case "runs": canvas.drawCircle(12,12,8,p); canvas.drawLine(12,7,12,12,p); canvas.drawLine(12,12,16,14,p); break;
+                    case "model": canvas.drawRoundRect(new RectF(6,6,18,18),2,2,p); canvas.drawRoundRect(new RectF(9,9,15,15),1,1,p); for(int i=8;i<=16;i+=4){canvas.drawLine(i,3,i,6,p);canvas.drawLine(i,18,i,21,p);canvas.drawLine(3,i,6,i,p);canvas.drawLine(18,i,21,i,p);} break;
+                    case "route": canvas.drawCircle(7,6,2.5f,p); canvas.drawCircle(17,18,2.5f,p); Path route=new Path();route.moveTo(7,9);route.lineTo(7,13);route.quadTo(7,15,10,15);route.lineTo(14,15);route.quadTo(17,15,17,13);route.lineTo(17,8);canvas.drawPath(route,p);break;
+                    case "order": canvas.drawRoundRect(new RectF(5,3,19,21),2,2,p); canvas.drawLine(8,8,16,8,p);canvas.drawLine(8,12,16,12,p);canvas.drawLine(8,16,13,16,p);break;
+                    case "teach": canvas.drawCircle(12,12,8,p);canvas.drawLine(12,7,12,17,p);canvas.drawLine(7,12,17,12,p);break;
+                    case "mic": canvas.drawRoundRect(new RectF(9,3,15,15),3,3,p);canvas.drawArc(new RectF(6,7,18,18),0,180,false,p);canvas.drawLine(12,18,12,21,p);canvas.drawLine(9,21,15,21,p);break;
+                    case "attach": Path clip=new Path();clip.moveTo(8,15);clip.lineTo(15,8);clip.quadTo(18,5,20,8);clip.quadTo(21,10,19,12);clip.lineTo(11,20);clip.quadTo(7,23,4,19);clip.quadTo(2,16,5,13);clip.lineTo(14,4);canvas.drawPath(clip,p);break;
+                    case "stop": canvas.drawRoundRect(new RectF(6,6,18,18),2,2,p);break;
+                    default:canvas.drawCircle(12,12,8,p);break;
+                }
+                canvas.restore();
+            }
+        };
+        v.setContentDescription(description);
+        if (action != null) {
+            v.setBackground(bg(c, Tokens.SURFACE, Tokens.HAIRLINE, 12));
+            v.setOnClickListener(view -> action.run());
+            v.setFocusable(true);
+        }
+        return v;
+    }
+
+    public static View navItem(Context c, String glyph, String title, boolean selected, Runnable action) {
+        LinearLayout item = column(c);
+        item.setGravity(Gravity.CENTER);
+        int color = selected ? Tokens.ORANGE : Tokens.GRAY;
+        item.addView(icon(c, glyph, color, 26, null, title), lp(dp(c, 28), dp(c, 28)));
+        TextView label = medium(c, title, 10.5f, color);
+        label.setGravity(Gravity.CENTER);
+        item.addView(label);
+        item.setBackground(bg(c, selected ? Tokens.SURFACE : Tokens.WHITE, 0, 12));
+        item.setOnClickListener(v -> action.run());
+        item.setContentDescription(title);
+        return item;
     }
 }

@@ -42,25 +42,12 @@ public final class ModelActivity extends Activity {
         LinearLayout root = Ui.column(this);
         root.setBackgroundColor(Tokens.WHITE);
 
-        LinearLayout head = Ui.row(this);
-        head.setPadding(Ui.dp(this, 18), Ui.dp(this, 14), Ui.dp(this, 18), Ui.dp(this, 10));
-        TextView title = Ui.sans(this, "Model", 20f, Tokens.NAVY);
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-        head.addView(title, Ui.weightLp(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView done = Ui.sans(this, "Done", 14f, Tokens.NAVY);
-        done.setTypeface(Typeface.DEFAULT_BOLD);
-        done.setPadding(Ui.dp(this, 10), Ui.dp(this, 8), 0, Ui.dp(this, 8));
-        done.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        head.addView(done);
-        root.addView(head);
+        root.addView(Ui.screenHeader(this,"Local model","Inference and hardware",this::finish));
+        root.addView(Ui.hairline(this));
 
         ScrollView scroll = new ScrollView(this);
         body = Ui.column(this);
-        body.setPadding(Ui.dp(this, 18), 0, Ui.dp(this, 18), Ui.dp(this, 20));
+        body.setPadding(Ui.dp(this, 18), Ui.dp(this, 12), Ui.dp(this, 18), Ui.dp(this, 20));
         scroll.addView(body);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -235,8 +222,7 @@ public final class ModelActivity extends Activity {
     }
 
     private View statusCard() {
-        LinearLayout card = Ui.column(this);
-        card.setBackground(Ui.bg(this, Tokens.ICE, 0, 20));
+        LinearLayout card = Ui.card(this);
         card.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 16));
         LinearLayout row = Ui.row(this);
         View dot = new View(this);
@@ -247,19 +233,19 @@ public final class ModelActivity extends Activity {
         LinearLayout.LayoutParams dlp = Ui.lp(Ui.dp(this, 9), Ui.dp(this, 9));
         dlp.setMargins(0, 0, Ui.dp(this, 9), 0);
         row.addView(dot, dlp);
-        row.addView(Ui.sans(this, store.verified() ? "Verified" : (store.hasModel() ? "Attached, not verified" : "Not attached"), 14f, Tokens.NAVY));
+        row.addView(Ui.medium(this, store.verified() ? "Verified" : (store.hasModel() ? "Attached · verification available" : "Not attached"), 14f, Tokens.NAVY));
         card.addView(row);
         card.addView(gap(6));
-        card.addView(Ui.sans(this, store.statusLine(), 14.5f, Tokens.SLATE));
+        card.addView(Ui.medium(this, store.hasModel() ? "Qwen · local GGUF" : "Choose a model", 20f, Tokens.NAVY));
+        card.addView(Ui.sans(this, store.statusLine(), 13.5f, Tokens.SLATE));
         card.addView(gap(6));
-        card.addView(hint("Everything except the slow path works with no model at all."));
+        card.addView(hint("Saved skills replay with the model unloaded."));
         return card;
     }
 
     private View fileRow(final boolean mmproj) {
         LinearLayout card = Ui.column(this);
-        card.setBackground(Ui.bg(this, Tokens.WHITE, 0, 18));
-        card.setElevation(Ui.dp(this, 1.5f));
+        card.setBackground(Ui.bg(this, Tokens.SURFACE, Tokens.HAIRLINE, 15));
         card.setPadding(Ui.dp(this, 16), Ui.dp(this, 14), Ui.dp(this, 16), Ui.dp(this, 14));
 
         boolean present = mmproj ? store.hasMmproj() : store.hasModel();
@@ -345,9 +331,9 @@ public final class ModelActivity extends Activity {
         t.setText(label);
         t.setTextSize(14.5f);
         t.setGravity(Gravity.CENTER);
-        t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setTextColor(filled ? Tokens.WHITE : Tokens.NAVY);
-        t.setBackground(Ui.bg(this, filled ? Tokens.NAVY : Tokens.ICE, 0, 16));
+        t.setTypeface(Tokens.SANS_MEDIUM);
+        t.setTextColor(filled ? Tokens.ACCENT_TEXT : Tokens.NAVY);
+        t.setBackground(Ui.bg(this, filled ? Tokens.ACCENT_FILL : Tokens.SURFACE, filled ? 0 : Tokens.HAIRLINE_DARK, 12));
         t.setClickable(true);
         return t;
     }

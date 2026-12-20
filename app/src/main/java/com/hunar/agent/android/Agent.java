@@ -26,6 +26,7 @@ import com.hunar.agent.core.SkillYaml;
 import com.hunar.agent.core.SlowPathAgent;
 import com.hunar.agent.core.ToolRegistry;
 import com.hunar.agent.core.TraceEvent;
+import com.hunar.agent.core.TravelPlan;
 import com.hunar.agent.core.Y;
 
 import java.util.ArrayList;
@@ -79,6 +80,9 @@ public final class Agent {
     public final com.hunar.agent.core.VisionEngine vision = new com.hunar.agent.core.VisionSlot();
     public volatile int lastRepeatPass;
     public volatile int lastRepeatTotal;
+    public final List<String> travelEvents=new CopyOnWriteArrayList<>();
+    public volatile boolean travelRunning;
+    public volatile TravelRunner.Result travelResult;
 
     private Agent(Context c) {
         ctx = c.getApplicationContext();
@@ -129,6 +133,52 @@ public final class Agent {
             String reason = error;
             long elapsedMs = android.os.SystemClock.elapsedRealtime() - started;
             main.post(() -> callback.finished(result, elapsedMs, reason));
+        });
+    }
+
+    interface TripPlanCallback { void finished(TravelPlan plan,String error); }
+    void planTrip(String request,TripPlanCallback callback){
+        io.execute(() -> {
+            TravelPlan draft=null;String error="";
+            if(!EngineManager.K_LLAMABRO.equals(engine.kind()))error="Attach the local model or enter the trip fields directly.";
+            else try{
+                engine.load();draft=TravelPlan.fromJson(engine.engine().complete(TravelPlan.prompt(request),180));
+                if(draft==null)error="The local model did not return a trip plan.";
+                else if(!draft.problem().isEmpty())error=draft.problem();
+            }catch(Exception ex){error="Local planning failed. Enter the trip fields directly.";}
+            finally{engine.unload();}
+            TravelPlan result=draft;String reason=error;main.post(()->callback.finished(result,reason));
+        });
+    }
+
+    void runTravel(TravelPlan plan,String passenger,boolean allowCheckout){
+        if(travelRunning)return;
+        travelEvents.clear();travelResult=null;travelRunning=true;cancelRequested=false;
+        status="travel";statusDetail="Preparing live booking";notifyObservers();
+        io.execute(()->{
+            HunarAccessibilityService svc=HunarAccessibilityService.get();
+            if(svc==null){
+                TravelRunner.Result missing=new TravelRunner.Result();missing.outcome="Enable Hunar accessibility to run the booking workflow.";
+                travelResult=missing;travelRunning=false;status="paused";statusDetail=missing.outcome;notifyObservers();return;
+            }
+            keepAwake(svc,true);
+            if(svc.overlay()!=null)svc.overlay().hideAll();
+            TravelRunner.Result result;
+            try{
+                result=new TravelRunner(svc,plan,passenger,allowCheckout,()->cancelRequested,message->{
+                    travelEvents.add(message);statusDetail=message;
+                    if(svc.overlay()!=null)svc.overlay().showBanner("Hunar · "+message,!message.startsWith("Paused"));
+                    notifyObservers();
+                }).run();
+            }finally{keepAwake(svc,false);}
+            travelResult=result;travelRunning=false;status=result.paymentReady?"done":"paused";statusDetail=result.outcome;
+            RunRecord record=new RunRecord();record.skillId="travel_redbus";record.skillVersion=1;record.path="fast";
+            record.ok=result.paymentReady;record.stepsRun=result.actions;record.latencyMs=result.elapsedMs;
+            record.note="Live redBus workflow · verified screen transitions · "+(result.visionUsed?"visual seat detection":"seat not selected");
+            if(!result.paymentReady){record.failureKind="travel_paused";record.failureMessage=result.outcome;}
+            log.insert(record);
+            if(svc.overlay()!=null){svc.overlay().showPill();svc.overlay().setPill(result.paymentReady?"Hunar · checkout ready":"Hunar · paused");}
+            notifyObservers();
         });
     }
 
